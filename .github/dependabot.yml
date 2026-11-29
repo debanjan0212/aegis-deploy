@@ -1,0 +1,11 @@
+# Dependabot opens a pull request when a pinned action or shared workflow has an update or a security fix.
+# Image tags in identity/compose.yaml and the ruff version are changed by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # wait a week before proposing a new release, so a bad one has time to be caught and pulled
+    cooldown:
+      default-days: 7

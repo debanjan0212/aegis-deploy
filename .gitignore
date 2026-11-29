@@ -1,0 +1,9 @@
+# The admin password and any mail server password
+identity/.env
+
+# Your real users
+identity/users.csv
+
+__pycache__/
+.ruff_cache/
+.venv/
