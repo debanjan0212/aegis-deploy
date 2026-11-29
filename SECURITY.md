@@ -43,6 +43,27 @@ In the repository:
 
 On every pull request, `ci` runs the script against a real Keycloak on Docker and on a kind cluster, and `security` runs the shared checks from `aegis-pipelines`: zizmor, gitleaks over the full history, Trivy, Bandit, pip-audit and CodeQL.
 
+### The agent services on a cluster
+
+- **Who may talk to whom is a network rule.** In the `agents` namespace nothing is reachable by default. The tools and
+  the model router answer the agent service only. The console may reach the agent service and the flight recorder.
+  `make cluster-e2e` starts a pod that is not the agent service and checks it gets no answer from the change tool.
+- **Two Kubernetes accounts.** The read copy of the tools may `get` and `list` pods, logs, events and deployments in
+  `demo`, and applications in `argocd`. The change copy may `patch` deployments in `demo`. Neither can read a Secret
+  anywhere. No other pod in the namespace has a Kubernetes token at all.
+- **The approval key is split.** The private half is a Secret mounted only in the agent service. The change tool gets
+  the public half, as a ConfigMap, and so can check an approval and never make one. Both are made on the cluster by
+  `scripts/cluster-secrets.sh`; the private half goes from `openssl` to `kubectl` through a pipe and never touches a disk.
+- **The agent service's sign-in is made by Keycloak**, fetched by a script and stored as a Secret. It is not in Git and
+  not in the realm file. The client can only sign in as itself: a person's password cannot be traded through it, and
+  its token carries no group, so it can never pass as an admin. `make e2e` checks both against a real Keycloak.
+- **Every token names its audience.** Tokens from the console's sign-in and from the agent service carry `aegis-api`,
+  and every service refuses a token without it.
+- **The policy is a file in Git**, `clusters/kind/agents/policy.yaml`: reading in `demo`, one change (restart) in
+  `demo`, and a list of namespaces no change may name. The agent service and the tools both enforce it.
+- **Pods run as on the rest of the cluster:** not root, read-only files, no added rights, in a namespace that
+  refuses anything else.
+
 ## What is not covered yet
 
 - The laptop stack (`make up`) is Keycloak's dev mode: plain HTTP and a file database. Do not expose it to a network.
@@ -55,3 +76,10 @@ On every pull request, `ci` runs the script against a real Keycloak on Docker an
 - The four container images are pinned by version tag, not by digest.
 - The users script signs in as the Keycloak admin. A dedicated account that can only manage users would be tighter.
 - Branch protection on `main` is set in the repository settings by the owner, not from code.
+- **The agent services talk plain HTTP to each other** inside their namespace. A token could be read by someone who
+  can already watch traffic on a node. Encryption between pods needs a service mesh or per-service certificates.
+- **The Argo CD project for the agents may create things in `argocd`** (it needs one Role there, so the tools can
+  list applications). It cannot create Argo CD's own objects there, but it is wider than the other two projects.
+- **The stand-in model is not a model.** It shows the path works. It says nothing about how a real model behaves.
+- **On kind the services trust only the local certificate authority**, so the model router could not reach a cloud
+  model from there. A real cluster with a public certificate does not have this limit.

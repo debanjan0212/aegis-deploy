@@ -1,0 +1,21 @@
+# What the agents may do on this kind cluster. Enforced in code by the agent service, and again by the tools.
+# Check a change to this file before installing it:   aegis-guard validate clusters/kind/agents/policy.yaml
+#
+# Reading is limited to the demo namespace. Looking at Argo CD's applications is allowed.
+# One change is switched on: restarting a deployment, in the demo namespace only, after an admin approves.
+
+tools:
+  kubernetes.list_pods: { enabled: true, allow: { namespace: [demo] } }
+  kubernetes.pod_logs: { enabled: true, allow: { namespace: [demo] } }
+  kubernetes.list_events: { enabled: true, allow: { namespace: [demo] } }
+  kubernetes.list_deployments: { enabled: true, allow: { namespace: [demo] } }
+  argocd.list_applications: { enabled: true }
+
+  kubernetes.restart_deployment:
+    enabled: true
+    risk: medium
+    allow:
+      namespace: [demo]
+
+# Names no change may touch, in any argument.
+protected: [kube-system, kube-public, argocd, identity, console, agents, default]

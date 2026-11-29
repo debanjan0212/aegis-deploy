@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- The agent services on the cluster, installed by Argo CD from `clusters/kind/agents`: the agent service, the model
+  router, the flight recorder with its database, the tools as a read copy and a change copy, and a stand-in model.
+- The realm gives tokens the audience `aegis-api` and has a client for the agent service, with no secret in Git.
+  `identity/agent_client.py` adds both to a Keycloak installed earlier.
+- `make cluster-ask` asks a question from a terminal. `make cluster-e2e` now also asks as a reader, approves a restart
+  as an admin and checks with Kubernetes that it happened.
+
 ## 0.1.0 (not tagged yet)
 
 - The `aegis` realm with `admin` and `read` groups and the console's sign-in client

@@ -1,0 +1,98 @@
+# The agent service: takes a question, asks the model, uses the tools, waits for a person before any change.
+apiVersion: v1
+kind: Service
+metadata:
+  name: agents
+  namespace: agents
+spec:
+  selector:
+    app.kubernetes.io/name: agents
+  ports:
+    - name: http
+      port: 8083
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agents
+  namespace: agents
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agents
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: agents
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agents
+          image: ghcr.io/debanjan0212/aegis-agents:0.1.0
+          envFrom:
+            - configMapRef:
+                name: agent-settings
+          env:
+            - name: AEGIS_CLIENT_SECRET_FILE
+              value: /etc/aegis/client/secret
+            # The private half of the approval key. Only this service can turn an admin's go into an approval.
+            - name: AEGIS_APPROVAL_PRIVATE_KEY_FILE
+              value: /etc/aegis/approval/private.pem
+          ports:
+            - name: http
+              containerPort: 8083
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: keycloak-ca
+              mountPath: /etc/aegis/keycloak-ca
+              readOnly: true
+            - name: policy
+              mountPath: /etc/aegis/policy
+              readOnly: true
+            - name: client
+              mountPath: /etc/aegis/client
+              readOnly: true
+            - name: approval-private
+              mountPath: /etc/aegis/approval
+              readOnly: true
+      volumes:
+        - name: keycloak-ca
+          configMap:
+            name: keycloak-ca
+        - name: policy
+          configMap:
+            name: agent-policy
+        - name: client
+          secret:
+            secretName: agents-client
+        - name: approval-private
+          secret:
+            secretName: approval-private

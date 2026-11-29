@@ -1,0 +1,40 @@
+# The agent services on a kind cluster, on your own machine or in CI.
+#
+# People sign in at https://localhost:8443 (a port-forward), so every token carries that address. A pod cannot
+# reach it, so the services fetch Keycloak's keys, and the agent service its own token, from Keycloak's name
+# inside the cluster. They trust the local certificate authority, which `make cluster-up` copies into this namespace.
+#
+# The model is a stand-in that follows fixed rules (stand_in_model.py). To use a real one, change IRIS_LOCAL_URL and
+# IRIS_LOCAL_MODEL below on a branch and install that branch: make cluster-up REVISION=<branch>.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../agents
+  - stand-in-model.yaml
+  - demo.yaml
+  - access.yaml
+configMapGenerator:
+  - name: agent-settings
+    namespace: agents
+    literals:
+      - AEGIS_ISSUER=https://localhost:8443/realms/aegis
+      - AEGIS_JWKS_URL=https://keycloak.identity.svc:8443/realms/aegis/protocol/openid-connect/certs
+      - AEGIS_TOKEN_URL=https://keycloak.identity.svc:8443/realms/aegis/protocol/openid-connect/token
+      - AEGIS_AUDIENCE=aegis-api
+      - AEGIS_SERVICES=aegis-agents
+      - SSL_CERT_FILE=/etc/aegis/keycloak-ca/ca.crt
+      - AEGIS_POLICY=/etc/aegis/policy/policy.yaml
+      - IRIS_URL=http://iris:8080
+      - CLIO_URL=http://clio:8081
+      - CONNECTORS_READ_URL=http://tools-read:8082
+      - CONNECTORS_CHANGE_URL=http://tools-change:8082
+      - IRIS_LOCAL_URL=http://stand-in-model:9000/v1
+      - IRIS_LOCAL_MODEL=stand-in
+  - name: agent-policy
+    namespace: agents
+    files:
+      - policy.yaml
+  - name: stand-in-model
+    namespace: agents
+    files:
+      - stand_in_model.py

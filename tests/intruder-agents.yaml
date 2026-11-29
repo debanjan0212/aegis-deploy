@@ -1,0 +1,46 @@
+# A pod that is not the agent service tries to reach the tools that make changes. The network policy must leave it
+# without an answer. It ends with code 2 when it gets none, 0 when it got through, and 3 when the name did not even
+# resolve (which would prove nothing). `make cluster-e2e` accepts only 2.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: intruder
+  namespace: demo
+  labels:
+    app.kubernetes.io/name: intruder
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: intruder
+      image: ghcr.io/debanjan0212/aegis-agents:0.1.0
+      command:
+        - /usr/bin/python3
+        - -c
+        - |
+          import socket, sys
+          try:
+              address = socket.getaddrinfo("tools-change.agents.svc", 8082)[0][4]
+          except OSError:
+              sys.exit(3)
+          try:
+              socket.create_connection(address[:2], timeout=5).close()
+          except OSError:
+              sys.exit(2)
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          memory: 64Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
