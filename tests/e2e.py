@@ -1,8 +1,9 @@
-"""Runs add_users.py against the real Keycloak started by `make up`, and checks what Keycloak and the mail catcher hold.
+"""Runs add_users.py against a real Keycloak, and checks what Keycloak and the mail catcher hold.
 
-    make up && make e2e
+    make up && make e2e      the Keycloak on this machine
+    make cluster-e2e         the Keycloak on a cluster, then again after restarting it and its database
 
-It uses example.com addresses only, and every email it causes lands in the local mail catcher.
+It uses example.com addresses only, and every email it causes lands in the mail catcher.
 """
 
 import html
@@ -132,5 +133,20 @@ def main() -> None:
     print("\nAll checks passed.")
 
 
+def after_restart() -> None:
+    """What must still be true once Keycloak and its database have been restarted. Run it after main()."""
+    keycloak = Keycloak(URL, "aegis", os.environ.get("KEYCLOAK_ADMIN_USER", "admin"), os.environ["KEYCLOAK_ADMIN_PASSWORD"])
+
+    print("\n-- after a restart of Keycloak and its database, nothing is lost")
+    ids = {email: keycloak.find_user(email) for email in (ADMIN, READER, MOVER)}
+    check(all(ids.values()), "all three users are still there")
+    check(keycloak.groups_of(ids[MOVER]) == {"admin"}, "the mover is still in admin")
+    _, admin, _ = keycloak._call("GET", f"/users/{ids[ADMIN]}")
+    check(admin["emailVerified"] and not admin["requiredActions"], "the admin still has the password they chose")
+    check(len(emails_caught()) == 3, "no email was sent again")
+
+    print("\nAll checks passed.")
+
+
 if __name__ == "__main__":
-    main()
+    after_restart() if "--after-restart" in sys.argv else main()
