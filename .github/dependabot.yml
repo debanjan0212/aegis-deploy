@@ -1,5 +1,6 @@
 # Dependabot opens a pull request when a pinned action or shared workflow has an update or a security fix.
-# Image tags in identity/compose.yaml and the ruff version are changed by hand.
+# Image tags (identity/compose.yaml, identity/k8s/, clusters/) and the ruff version are changed by hand.
+# `make lint` fails when the laptop and the cluster name different versions of the same image.
 version: 2
 updates:
   - package-ecosystem: github-actions
