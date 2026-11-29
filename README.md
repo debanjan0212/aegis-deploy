@@ -238,6 +238,85 @@ What is here is set up for a kind cluster, the free one on your own machine. You
 | A change to `identity/realm.json` does nothing | The realm file is read only when the realm is first created | Change it in the admin screen, or start again with `make cluster-down` |
 | All users are gone | `make cluster-down` deletes the database disk | `make cluster-up` and `make cluster-users` |
 
+## Runbook: the agent services on the cluster
+
+`make cluster-up` also installs what stands behind "ask a question":
+
+```text
+  namespace "agents"
+    agents         takes a question, asks the model, uses the tools, waits for an admin before any change
+    iris           the model router. Paid models are off
+    clio           the flight recorder, with its own PostgreSQL
+    tools-read     looks at the cluster. Its Kubernetes account can only read, and only in "demo"
+    tools-change   restarts a deployment in "demo", only with an admin's signed approval
+    stand-in-model a few fixed rules in place of a model, so this works with nothing downloaded
+  namespace "demo"
+    hello          one tiny deployment for the agents to look at and restart
+```
+
+**The model here is a stand-in, not a model.** It follows three fixed rules, which is enough to see a question travel
+through sign-in, the policy, the tools and the record. It costs nothing. A real local model comes in at step 4.
+
+### Before you start
+
+- The cluster runbook above is done, or you are about to run it: this is the same `make cluster-up`.
+- Nothing else. The four images are public on ghcr.io and the cluster pulls them itself.
+
+### Do it
+
+1. Install it. On a cluster you installed earlier this adds the agent services and keeps your users.
+
+   ```bash
+   make cluster-up
+   ```
+
+   Besides the Secrets from before, this makes the flight recorder's database password and the key pair behind
+   every approval. The private half goes to the agent service only, the public half to the change tool only.
+   It also gives the agent service its own sign-in at Keycloak. Keycloak makes that secret; it is never in Git.
+
+2. Ask something.
+
+   ```bash
+   make cluster-ask Q="What is running in the demo namespace?"
+   ```
+
+   You see every step as the flight recorder has it: `asked`, `model`, `tool_call`, `verdict`, `tool_result`, `answer`.
+
+3. Ask for a change.
+
+   ```bash
+   make cluster-ask Q="Please restart hello in demo"
+   ```
+
+   The run stops at `approval_wanted`. Nothing is restarted: a change needs a person in the admin group, and this
+   command signs in as the agent service, which is not a person. Approving is done in the console.
+
+4. Later, use a real model. In `clusters/kind/agents/kustomization.yaml` change `IRIS_LOCAL_URL` and `IRIS_LOCAL_MODEL`
+   to a model the cluster can reach, on a branch, and install that branch with `make cluster-up REVISION=<branch>`.
+
+### After
+
+- `kubectl -n agents get pods` shows seven pods running.
+- `make cluster-e2e` signs in as a reader and an admin, asks, has the reader refused on approving, approves as the
+  admin, and checks with Kubernetes that `hello` was really restarted.
+- What the agents may do is in `clusters/kind/agents/policy.yaml`: read in `demo`, restart in `demo`, nothing else.
+  Change it through Git, like everything here. Check it first with `aegis-guard validate`.
+- To move a service to a new version, put the version in `agents/k8s/` (and in `clusters/kind/agents/` and `tests/`
+  where the same image is named), and merge. `make lint` fails when two places name different versions.
+
+### If something goes wrong
+
+| What you see | Why | Fix |
+|---|---|---|
+| A pod in `agents` shows `ErrImagePull` | That version of the image is not published, or its package on ghcr.io is private | Publish it by merging to `main` in its repository. If it is private: the repository, Packages, the package, Package settings, make it public |
+| `agents`, `iris` or `clio` restarts with `invalid literal for int() ... 'tcp://10.96...'` | Kubernetes gave the pod a variable named after a Service (`AGENTS_PORT=tcp://...`), and the service read it as its port number | Keep `enableServiceLinks: false` in the pod, as the manifests here have it |
+| The `agents` pod stays `ContainerCreating` | It waits for its sign-in Secret, which is made after Keycloak is up | `make cluster-agent-client` |
+| `make cluster-ask` says the agent services are not running yet | The `agents` or `clio` pod is not ready | `make cluster-status` shows the pods and their logs |
+| A run ends with `sign-in: the identity provider refused the agent service` | Keycloak was reinstalled and made a new secret | `make cluster-agent-client`, then `kubectl -n agents rollout restart deployment/agents` |
+| Every call between services is refused with 401 | The services cannot fetch Keycloak's keys, usually after the certificate was renewed | `make cluster-up` copies the new certificate. Then restart the deployments in `agents` |
+| A `verdict` step says `refused` | The policy does not allow that tool or that namespace | That is the policy working. Change `policy.yaml` if it should be allowed |
+| A `tool_result` says `Kubernetes answered 403` | The tool's Kubernetes account lacks that right | Add it in `clusters/kind/agents/access.yaml`, as narrowly as the policy |
+
 ## What the realm sets up
 
 `identity/realm.json` is the whole configuration. It is loaded when Keycloak first starts.
@@ -268,6 +347,11 @@ scripts/with-cluster.sh      runs a command with the console and Keycloak on the
 tests/test_add_users.py      tests that need no Keycloak
 tests/e2e.py                 the same script against a real Keycloak
 tests/intruder.yaml          a pod that must not reach the database, for the network policy check
+agents/k8s/                  the agent services for a cluster: what is the same on every cluster
+clusters/kind/agents/        what a kind cluster adds: addresses, the policy, Kubernetes rights, the stand-in model, the demo
+identity/agent_client.py     gives the agent service its sign-in at Keycloak and stores it in the cluster, also on a Keycloak installed earlier
+scripts/ask.py               asks the agents a question from a terminal
+tests/intruder-agents.yaml   a pod that must not reach the tools that make changes
 Makefile                     every command
 ```
 
@@ -289,6 +373,9 @@ CI runs all of them on every pull request, the last one on a kind cluster it cre
 - More than one Keycloak pod. The files allow it, and it has not been tried.
 - A way in without a port-forward. A real cluster needs a gateway, and real names and certificates for the console and Keycloak.
 - Tenants. Organizations are switched on in the realm, but nothing creates them yet.
+- A real model on the cluster. The stand-in follows fixed rules. Pointing iris at a real model is a setting; running one inside the cluster is not set up.
+- Asking and approving in the console. Today a question is asked with `make cluster-ask`, and an approval can only be given through the API, as the cluster test does.
+- Encryption between the agent services. They talk plain HTTP inside their namespace, behind network policies.
 - Okta or Microsoft Entra in place of Keycloak. Sign-in will work by changing settings. The users script talks to Keycloak's own admin API and would need its own version for each.
 
 See [SECURITY.md](SECURITY.md) for what is enforced.

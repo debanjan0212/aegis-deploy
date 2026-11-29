@@ -48,7 +48,7 @@ jobs:
     name: Keycloak on a cluster through Argo CD (kind, with a restart)
     needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       TG_NON_INTERACTIVE: "true"
       # Argo CD fetches this repository itself, so it has to be told which commit to install: the one under test.
@@ -96,9 +96,20 @@ jobs:
             docker build --tag "$image" aegis-web
             kind load docker-image "$image" --name aegis-local
           fi
-      - name: Install Keycloak and the console through Argo CD
+      - name: Make sure the cluster can get the agent service images
+        # These are pulled from ghcr.io by the cluster itself. A version that was never published cannot start.
+        run: |
+          for image in $(grep -rhoE 'ghcr.io/debanjan0212/[a-z-]+:[0-9.]+' aegis-deploy/agents aegis-deploy/clusters aegis-deploy/tests | grep -v aegis-web | sort -u); do
+            if docker manifest inspect "$image" >/dev/null 2>&1; then
+              echo "$image is published."
+            else
+              echo "::error::$image is not published. Merge its repository's container image pull request first."
+              exit 1
+            fi
+          done
+      - name: Install Keycloak, the console and the agent services through Argo CD
         run: make -C aegis-deploy cluster-up
-      - name: Add users, sign in at the console, check, restart, check again
+      - name: Add users, sign in, ask the agents, approve a change, check, restart, check again
         run: make -C aegis-deploy cluster-e2e
       - name: Show what the cluster was doing (only when a step failed)
         if: failure()

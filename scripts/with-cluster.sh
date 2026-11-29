@@ -33,6 +33,15 @@ if kubectl -n console get service console >/dev/null 2>&1; then
   forwards+=($!)
   export CONSOLE_URL=http://localhost:3000
 fi
+# The agent service and the flight recorder, once their pods are running. Before that there is nothing to forward to.
+if kubectl -n agents get deployment agents clio >/dev/null 2>&1 &&
+  [ "$(kubectl -n agents get deployment agents clio -o 'jsonpath={.items[*].status.readyReplicas}')" = "1 1" ]; then
+  kubectl -n agents port-forward service/agents 8083:8083 >/dev/null 2>"$work/agents.log" &
+  forwards+=($!)
+  kubectl -n agents port-forward service/clio 8081:8081 >/dev/null 2>"$work/clio.log" &
+  forwards+=($!)
+  export AGENTS_URL=http://localhost:8083 CLIO_URL=http://localhost:8081
+fi
 
 secret keycloak-tls 'ca\.crt' >"$work/ca.crt"
 export SSL_CERT_FILE="$work/ca.crt"

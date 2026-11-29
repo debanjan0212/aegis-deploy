@@ -1,0 +1,8 @@
+# Everything the agents need runs here. Pods must meet Kubernetes' "restricted" rules or they are not started.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: agents
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

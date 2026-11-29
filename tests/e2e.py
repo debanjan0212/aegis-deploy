@@ -6,6 +6,8 @@
 It uses example.com addresses only, and every email it causes lands in the mail catcher.
 """
 
+import base64
+import hashlib
 import html
 import http.cookiejar
 import json
@@ -15,6 +17,8 @@ import secrets
 import subprocess  # nosec B404
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -22,12 +26,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "identity"))
 
+import agent_client  # noqa: E402
 from add_users import Keycloak  # noqa: E402
 
 URL = os.environ.get("KEYCLOAK_URL", "http://localhost:8080")
 MAILPIT = os.environ.get("MAILPIT_URL", "http://localhost:8025")
 # Set when the console runs next to this Keycloak, which is the case on a cluster.
 CONSOLE = os.environ.get("CONSOLE_URL")
+# Set when the agent services run on the cluster too.
+AGENTS, CLIO = os.environ.get("AGENTS_URL"), os.environ.get("CLIO_URL")
 HEADER = "email,first_name,last_name,group\n"
 ADMIN, READER, MOVER = "e2e-admin@example.com", "e2e-reader@example.com", "e2e-mover@example.com"
 
@@ -94,6 +101,131 @@ def status_of_user_listing(keycloak: Keycloak, email: str, password: str) -> int
     return status
 
 
+def claims_of(token: str) -> dict:
+    """What a token says, without checking its signature. The services do the checking; this is for looking."""
+    payload = token.split(".")[1]
+    return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+
+
+class _Landed(Exception):
+    """Keycloak sent the browser back to the console with a code. The address is the message."""
+
+
+class _StopAtTheConsole(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if newurl.startswith("http://localhost:3000/"):
+            raise _Landed(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def person_token(keycloak: Keycloak, email: str, password: str) -> str:
+    """Signs a person in the way the console does (a code, with PKCE) and returns the access token Keycloak gives."""
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    redirect = "http://localhost:3000/auth/callback"
+    asked = {"client_id": "aegis-web", "response_type": "code", "scope": "openid", "redirect_uri": redirect, "state": "e2e"}
+    asked |= {"code_challenge": challenge, "code_challenge_method": "S256"}
+    cookies = http.cookiejar.CookieJar()
+    browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cookies), _StopAtTheConsole())
+    page = browser.open(f"{URL}/realms/aegis/protocol/openid-connect/auth?{urllib.parse.urlencode(asked)}", timeout=20).read().decode()
+    # Keycloak marks its cookies Secure. A real browser still sends those to http://localhost; this one needs telling.
+    for cookie in cookies:
+        cookie.secure = False
+    form = re.search(r'<form[^>]*action="([^"]+)"', page).group(1)
+    try:
+        browser.open(html.unescape(form), data=urllib.parse.urlencode({"username": email, "password": password}).encode(), timeout=20)
+    except _Landed as landed:
+        code = urllib.parse.parse_qs(urllib.parse.urlparse(str(landed)).query)["code"][0]
+    else:
+        raise RuntimeError(f"Keycloak did not send {email} back to the console after the password")
+    form = {"grant_type": "authorization_code", "client_id": "aegis-web", "code": code, "redirect_uri": redirect, "code_verifier": verifier}
+    _, tokens, _ = keycloak._send("POST", "/realms/aegis/protocol/openid-connect/token", form=form)
+    return tokens["access_token"]
+
+
+def call(url: str, token: str = "", body: dict | None = None) -> tuple[int, dict]:
+    """One JSON call to an agent service. Returns the status and the answer, also when the answer is a refusal."""
+    headers = {"Content-Type": "application/json"} | ({"Authorization": f"Bearer {token}"} if token else {})
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(url, data=data, headers=headers, method="POST" if body is not None else "GET")
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:  # nosec B310 - an address from our own settings
+            return response.status, json.load(response)
+    except urllib.error.HTTPError as refused:
+        return refused.code, json.loads(refused.read() or b"{}")
+
+
+def follow(run_id: str, token: str, until: tuple[str, ...], seconds: int = 90) -> dict:
+    """Read a run from the flight recorder until it reaches one of the given states."""
+    deadline = time.monotonic() + seconds
+    while True:
+        status, run = call(f"{CLIO}/v1/runs/{run_id}", token)
+        if status == 200 and run["run"]["status"] in until:
+            return run
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"run {run_id} never reached {' or '.join(until)}. Last seen: {status} {run}")
+        time.sleep(1)
+
+
+def restarted_at() -> str:
+    path = r"{.spec.template.metadata.annotations.kubectl\.kubernetes\.io/restartedAt}"
+    command = ["kubectl", "-n", "demo", "get", "deployment", "hello", "-o", f"jsonpath={path}"]
+    done = subprocess.run(command, capture_output=True, text=True, check=True)  # nosec B603 B607 - a fixed command
+    return done.stdout.strip()
+
+
+def agents(keycloak: Keycloak, password: str) -> None:
+    """The agent services on the cluster, used the way the console will use them, with real sign-ins."""
+    print("\n-- the agent services answer a question by looking at the cluster")
+    reader, admin = person_token(keycloak, READER, password), person_token(keycloak, ADMIN, password)
+    check("aegis-api" in claims_of(reader)["aud"], "a person's token from the console's sign-in is made out to the agent services")
+    check(call(f"{AGENTS}/v1/asks", body={"question": "hello"})[0] == 401, "a question with no sign-in is refused")
+    status, started = call(f"{AGENTS}/v1/asks", reader, {"question": "What is running in the demo namespace?"})
+    check(status == 202, "a reader may ask a question")
+    run = follow(started["run_id"], reader, ("done", "failed", "refused"))
+    kinds = [event["kind"] for event in run["events"]]
+    check(run["run"]["status"] == "done" and "hello-" in run["run"]["answer"], "the answer names the pod that is really running in demo")
+    check(
+        kinds == ["asked", "model", "tool_call", "verdict", "tool_result", "model", "answer"],
+        "every step is in the flight recorder, in order",
+    )
+    check(run["intact"] is True, "the record of the run is intact")
+    check(run["events"][0]["actor"] == claims_of(reader)["sub"], "the record says who asked")
+
+    print("\n-- a change waits for an admin, and only an admin's go makes it happen")
+    before = restarted_at()
+    _, started = call(f"{AGENTS}/v1/asks", reader, {"question": "Please restart hello in demo"})
+    run = follow(started["run_id"], reader, ("waiting_for_a_person", "done", "failed", "refused"))
+    check(run["run"]["status"] == "waiting_for_a_person", "the run stops and waits for a person")
+    wanted = next(event for event in run["events"] if event["kind"] == "approval_wanted")["data"]
+    check(
+        wanted["tool"] == "kubernetes.restart_deployment" and wanted["arguments"] == {"namespace": "demo", "name": "hello"},
+        "the record shows exactly what would run",
+    )
+    decision = f"{AGENTS}/v1/runs/{started['run_id']}/decision"
+    go = {"fingerprint": wanted["fingerprint"], "go": True}
+    check(call(decision, reader, go)[0] == 403, "the reader who asked cannot approve it")
+    check(
+        call(decision, admin, {"fingerprint": "0" * 64, "go": True})[0] == 409,
+        "an admin cannot approve something other than what is waiting",
+    )
+    check(restarted_at() == before, "nothing has been restarted so far")
+    check(call(decision, admin, go)[0] == 200, "the admin says go")
+    run = follow(started["run_id"], reader, ("done", "failed", "refused"))
+    result = next(event for event in run["events"] if event["kind"] == "tool_result")
+    check(
+        run["run"]["status"] == "done" and result["data"]["ok"] is True, "the change tool accepted the signed approval and the run finished"
+    )
+    check(restarted_at() not in ("", before), "Kubernetes shows the deployment was restarted")
+    decided = next(event for event in run["events"] if event["kind"] == "decision")
+    check(decided["actor"] == claims_of(admin)["sub"] and run["intact"] is True, "the record says who approved, and is intact")
+
+    print("\n-- people read the record and cannot write to it")
+    status, runs = call(f"{CLIO}/v1/runs", reader)
+    check(status == 200 and started["run_id"] in [one["id"] for one in runs["runs"]], "the reader can list the runs")
+    check(call(f"{CLIO}/v1/events", reader, run["events"][0])[0] == 403, "a person cannot write to the flight recorder")
+
+
 def check(condition: bool, what: str) -> None:
     print(("ok    " if condition else "FAIL  ") + what)
     if not condition:
@@ -145,6 +277,17 @@ def main() -> None:
     check("kc-admin-api" in client["defaultClientScopes"], "its tokens are accepted by Keycloak's admin API")
     check(not client["fullScopeAllowed"], "its tokens carry only the roles listed for it, whatever else the person holds")
 
+    print("\n-- the agent service has its own sign-in, and no person can use it")
+    secret = agent_client.ensure(keycloak, json.loads((ROOT / "identity" / "realm.json").read_text())["clients"])
+    form = {"grant_type": "client_credentials", "client_id": "aegis-agents", "client_secret": secret}
+    _, tokens, _ = keycloak._send("POST", "/realms/aegis/protocol/openid-connect/token", form=form)
+    service = claims_of(tokens["access_token"])
+    check(service["azp"] == "aegis-agents" and "aegis-api" in service["aud"], "its token names it and is made out to the agent services")
+    check("groups" not in service, "its token carries no group, so it can never pass as an admin")
+    form = {"grant_type": "password", "client_id": "aegis-agents", "client_secret": secret, "username": ADMIN, "password": password}
+    status, _, _ = keycloak._send("POST", "/realms/aegis/protocol/openid-connect/token", form=form, allow=(400, 401))
+    check(status in (400, 401), "a person's password cannot be traded for a token through it")
+
     if CONSOLE:
         print("\n-- the console next to this Keycloak signs people in and manages them")
         landed, people = sign_in_at_console(ADMIN, password)
@@ -152,6 +295,9 @@ def main() -> None:
         check(READER in people and MOVER in people, "People lists the users, which the console reads from Keycloak")
         landed, people = sign_in_at_console(READER, password)
         check(READER in landed and "Only an admin can manage people" in people, "the reader signs in and is refused on People")
+
+    if AGENTS:
+        agents(keycloak, password)
 
     print("\nAll checks passed.")
 

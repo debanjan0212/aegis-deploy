@@ -23,6 +23,6 @@ jobs:
       security-events: write # the called workflow publishes Trivy and CodeQL results
     uses: debanjan0212/aegis-pipelines/.github/workflows/security.yml@ecfdc7449b0ddd1359cda91a57544810aa22d4f9 # main after its first pull request
     with:
-      python-paths: identity tests
+      python-paths: identity tests scripts clusters
       python-locks: requirements-dev.lock
       codeql-languages: '["python","actions"]'

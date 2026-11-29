@@ -1,0 +1,88 @@
+# The flight recorder, and the PostgreSQL it keeps the record in.
+apiVersion: v1
+kind: Service
+metadata:
+  name: clio
+  namespace: agents
+spec:
+  selector:
+    app.kubernetes.io/name: clio
+  ports:
+    - name: http
+      port: 8081
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: clio
+  namespace: agents
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: clio
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: clio
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: clio
+          image: ghcr.io/debanjan0212/clio-flight-recorder:0.1.0
+          envFrom:
+            - configMapRef:
+                name: agent-settings
+          env:
+            # The standard PostgreSQL settings. clio reads them when CLIO_DATABASE_URL is empty.
+            - name: PGHOST
+              value: clio-db
+            - name: PGDATABASE
+              value: clio
+            - name: PGUSER
+              value: clio
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: clio-db
+                  key: password
+          ports:
+            - name: http
+              containerPort: 8081
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: keycloak-ca
+              mountPath: /etc/aegis/keycloak-ca
+              readOnly: true
+      volumes:
+        - name: keycloak-ca
+          configMap:
+            name: keycloak-ca

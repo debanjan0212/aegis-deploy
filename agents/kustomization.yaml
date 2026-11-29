@@ -1,0 +1,12 @@
+# The agent services: the model router, the flight recorder with its database, the tools (two copies) and the
+# agent service. A cluster folder under clusters/ adds the settings, the policy and the Kubernetes rights.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - k8s/namespace.yaml
+  - k8s/clio-db.yaml
+  - k8s/clio.yaml
+  - k8s/iris.yaml
+  - k8s/tools.yaml
+  - k8s/agents.yaml
+  - k8s/network-policy.yaml

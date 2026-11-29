@@ -1,0 +1,75 @@
+# The model router. Agents ask it; it decides which model answers. Paid models stay off unless IRIS_ALLOW_PAID is set.
+apiVersion: v1
+kind: Service
+metadata:
+  name: iris
+  namespace: agents
+spec:
+  selector:
+    app.kubernetes.io/name: iris
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: iris
+  namespace: agents
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: iris
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: iris
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: iris
+          image: ghcr.io/debanjan0212/iris-model-router:0.1.0
+          envFrom:
+            - configMapRef:
+                name: agent-settings
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: keycloak-ca
+              mountPath: /etc/aegis/keycloak-ca
+              readOnly: true
+      volumes:
+        - name: keycloak-ca
+          configMap:
+            name: keycloak-ca

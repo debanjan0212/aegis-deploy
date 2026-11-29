@@ -1,0 +1,51 @@
+# The agent services, installed by Argo CD from clusters/kind/agents.
+# The project may create things in three namespaces: agents (the services), demo (something to look at),
+# and argocd (one Role, so the read tools can list applications).
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: aegis-agents
+  namespace: argocd
+spec:
+  description: The Aegis agent services
+  sourceRepos:
+    - https://github.com/debanjan0212/aegis-deploy
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: agents
+    - server: https://kubernetes.default.svc
+      namespace: demo
+    - server: https://kubernetes.default.svc
+      namespace: argocd
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  # In argocd it may only add a Role and its binding. Nothing that runs, and nothing that changes Argo CD itself.
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: "*"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: agents
+  namespace: argocd
+spec:
+  project: aegis-agents
+  source:
+    repoURL: https://github.com/debanjan0212/aegis-deploy
+    targetRevision: main
+    path: clusters/kind/agents
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: agents
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

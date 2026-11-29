@@ -1,0 +1,190 @@
+# The tools, as two copies with two Kubernetes accounts.
+# tools-read can only look. tools-change can only make the changes the policy allows, and only with a person's approval.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tools-read
+  namespace: agents
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tools-change
+  namespace: agents
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tools-read
+  namespace: agents
+spec:
+  selector:
+    app.kubernetes.io/name: tools-read
+  ports:
+    - name: http
+      port: 8082
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tools-read
+  namespace: agents
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tools-read
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tools-read
+    spec:
+      enableServiceLinks: false
+      serviceAccountName: tools-read
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: tools-read
+          image: ghcr.io/debanjan0212/aegis-connectors:0.1.0
+          envFrom:
+            - configMapRef:
+                name: agent-settings
+          env:
+            - name: CONNECTORS_MODE
+              value: read
+          ports:
+            - name: http
+              containerPort: 8082
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: keycloak-ca
+              mountPath: /etc/aegis/keycloak-ca
+              readOnly: true
+            - name: policy
+              mountPath: /etc/aegis/policy
+              readOnly: true
+      volumes:
+        - name: keycloak-ca
+          configMap:
+            name: keycloak-ca
+        - name: policy
+          configMap:
+            name: agent-policy
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tools-change
+  namespace: agents
+spec:
+  selector:
+    app.kubernetes.io/name: tools-change
+  ports:
+    - name: http
+      port: 8082
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tools-change
+  namespace: agents
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tools-change
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tools-change
+    spec:
+      enableServiceLinks: false
+      serviceAccountName: tools-change
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: tools-change
+          image: ghcr.io/debanjan0212/aegis-connectors:0.1.0
+          envFrom:
+            - configMapRef:
+                name: agent-settings
+          env:
+            - name: CONNECTORS_MODE
+              value: change
+            # Only the public half of the approval key is here. This copy can check an approval and can never make one.
+            - name: AEGIS_APPROVAL_PUBLIC_KEY_FILE
+              value: /etc/aegis/approval/public.pem
+          ports:
+            - name: http
+              containerPort: 8082
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: keycloak-ca
+              mountPath: /etc/aegis/keycloak-ca
+              readOnly: true
+            - name: policy
+              mountPath: /etc/aegis/policy
+              readOnly: true
+            - name: approval-public
+              mountPath: /etc/aegis/approval
+              readOnly: true
+      volumes:
+        - name: keycloak-ca
+          configMap:
+            name: keycloak-ca
+        - name: policy
+          configMap:
+            name: agent-policy
+        - name: approval-public
+          configMap:
+            name: approval-public
