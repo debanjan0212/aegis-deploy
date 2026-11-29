@@ -1,0 +1,40 @@
+# Keycloak on your own machine, for trying things out and for building the console against.
+# This is dev mode: plain HTTP, a file database, reachable from this machine only.
+# The cluster install (production mode, Postgres, TLS) comes through Argo CD and is not in this file.
+#
+# Start it with `make up` from the repository root. That creates identity/.env with an admin password first.
+name: aegis-identity
+
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?run "make up" from the repository root, it creates identity/.env}
+      # Read by identity/realm.json when the realm is first created.
+      # The defaults send every email to Mailpit, the mail catcher below, so nothing leaves this machine.
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_FROM: ${SMTP_FROM:-aegis@example.com}
+      SMTP_AUTH: ${SMTP_AUTH:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-false}
+      SMTP_SSL: ${SMTP_SSL:-false}
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./realm.json:/opt/keycloak/data/import/realm.json:ro
+      - keycloak-db:/opt/keycloak/data/h2
+    depends_on:
+      - mailpit
+
+  # Catches every email Keycloak sends and shows it at http://localhost:8025. It delivers nothing.
+  mailpit:
+    image: docker.io/axllent/mailpit:v1.34.0
+    ports:
+      - "127.0.0.1:8025:8025"
+
+volumes:
+  keycloak-db:

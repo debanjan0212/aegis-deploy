@@ -1,0 +1,42 @@
+# Two jobs. The first lints and runs the tests that need no Keycloak.
+# The second starts the real Keycloak from identity/compose.yaml, adds users with the script,
+# and checks what Keycloak and the mail catcher hold afterwards.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Lint and tests
+    uses: debanjan0212/aegis-pipelines/.github/workflows/python-ci.yml@ecfdc7449b0ddd1359cda91a57544810aa22d4f9 # main after its first pull request
+    with:
+      python-versions: '["3.11","3.13"]'
+
+  identity:
+    name: Real Keycloak (start, add users, check, stop)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start Keycloak and the mail catcher
+        run: make up
+      - name: Add users and check the result
+        run: make e2e
+      - name: Show Keycloak's log (only when a step failed)
+        if: failure()
+        run: make logs
+      - name: Stop and delete everything
+        if: always()
+        run: make reset
