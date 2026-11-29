@@ -69,8 +69,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: debanjan0212/aegis-web
-          # Pull request 7 there: the container image. Move this to main's commit after it merges.
-          ref: a4309f8e41fbdb3647c85955ee8321762651808d
+          ref: 2aa3eccf0f8031be7d4f01f0a0f9f5702e0e57ce # main
           path: aegis-web
           persist-credentials: false
       - name: Install the tools aegis-infra is tested with
@@ -85,18 +84,18 @@ jobs:
           make -C aegis-infra apply
           make -C aegis-infra kubeconfig
           echo "KUBECONFIG=$PWD/aegis-infra/kubeconfig-local-kind.yaml" >>"$GITHUB_ENV"
-      - name: Put the console image on the cluster's nodes
-        # The published image when it can be pulled. Otherwise the same version built from source,
-        # so this job also works before a version is published or while the package is private.
+      - name: Make sure the cluster can get the console image
+        # A published version the cluster pulls from ghcr.io itself, as any cluster would.
+        # A version that is not published yet is built from the pinned aegis-web commit and loaded onto the nodes.
         run: |
           image="$(grep -rhoE 'ghcr.io/debanjan0212/aegis-web:[0-9.]+' aegis-deploy/console | sort -u)"
-          if docker pull "$image"; then
-            echo "Using the published $image"
+          if docker manifest inspect "$image" >/dev/null 2>&1; then
+            echo "$image is published. The cluster pulls it itself."
           else
-            echo "::warning::$image could not be pulled, so it was built from the aegis-web commit pinned in ci.yml"
+            echo "::warning::$image is not published, so it was built from the aegis-web commit pinned in ci.yml"
             docker build --tag "$image" aegis-web
+            kind load docker-image "$image" --name aegis-local
           fi
-          kind load docker-image "$image" --name aegis-local
       - name: Install Keycloak and the console through Argo CD
         run: make -C aegis-deploy cluster-up
       - name: Add users, sign in at the console, check, restart, check again
