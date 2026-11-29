@@ -1,16 +1,27 @@
-# Keycloak on this machine, and the script that adds users to it. See README.md.
+# Keycloak, and the script that adds users to it. See README.md.
 #
+# On this machine, with Docker:
 #   make up              start Keycloak and the mail catcher
 #   make users-dry-run   show what `make users` would do
 #   make users           create the users listed in identity/users.csv
 #   make down            stop, and keep the data
 #   make reset           stop, and delete every user and setting
+#
+# On the cluster kubectl points at, through Argo CD:
+#   make cluster-up      install Keycloak, its database and its certificate
+#   make cluster-users   create the users listed in identity/users.csv
+#   make cluster-open    reach Keycloak and the mail catcher from your browser
+#   make cluster-status  what Argo CD and the pods are doing
+#   make cluster-down    remove it, and delete every user and setting
 COMPOSE := docker compose --project-directory identity
 ENV     := identity/.env
 USERS   ?= identity/users.csv
 WITH_ENV := set -a && . ./$(ENV) && set +a &&
+# The commit Argo CD installs. CI sets it to the commit under test.
+REVISION ?= main
 
-.PHONY: up down reset logs users users-dry-run install lint test e2e check
+.PHONY: up down reset logs users users-dry-run install lint test e2e check \
+	cluster-up cluster-users cluster-open cluster-status cluster-e2e cluster-down
 
 # The admin password is made here, once, and kept in a file Git ignores.
 $(ENV):
@@ -47,6 +58,12 @@ lint:
 	ruff check .
 	ruff format --check .
 	python3 -m json.tool identity/realm.json >/dev/null
+	bash -n scripts/*.sh
+	kubectl kustomize clusters/kind/identity >/dev/null
+	@for image in quay.io/keycloak/keycloak docker.io/axllent/mailpit; do \
+		versions="$$(grep -rhoE "$$image:[v0-9.]+" identity clusters | sort -u)"; \
+		[ "$$(echo "$$versions" | wc -l)" = 1 ] || { echo "The laptop and the cluster name different versions:"; echo "$$versions"; exit 1; }; \
+	done
 
 test:  ## needs no Keycloak
 	python3 -m unittest discover -s tests -p "test_*.py"
@@ -55,3 +72,41 @@ e2e: $(ENV)  ## needs `make up` first
 	@$(WITH_ENV) python3 tests/e2e.py
 
 check: lint test
+
+
+# ---- on a cluster. kubectl must point at one that has Argo CD: aegis-infra makes that.
+
+cluster-up:  ## the three Secrets first, then hand the rest to Argo CD and wait for it
+	@scripts/cluster-secrets.sh
+	@sed 's|targetRevision: main|targetRevision: $(REVISION)|' argocd/identity.yaml | kubectl apply -f -
+	@printf "Waiting for Argo CD to install Keycloak. The first start takes a few minutes"
+	@for try in $$(seq 1 120); do \
+		state="$$(kubectl -n argocd get application identity -o jsonpath='{.status.sync.status} {.status.health.status}' 2>/dev/null)"; \
+		[ "$$state" = "Synced Healthy" ] && break; printf "."; sleep 5; \
+	done; echo; \
+	[ "$$state" = "Synced Healthy" ] || { echo "Argo CD says: $${state:-nothing yet}. Look at: make cluster-status"; exit 1; }
+	@echo "Keycloak is running. Reach it with: make cluster-open"
+
+cluster-users:
+	@scripts/with-cluster.sh python3 identity/add_users.py $(USERS)
+
+cluster-open:  ## stays open until you press Ctrl-C
+	@scripts/with-cluster.sh sh -c 'echo "Keycloak:       https://localhost:8443/admin"; echo "Caught emails:  http://localhost:8025"; echo "Press Ctrl-C to close."; while :; do sleep 60; done'
+
+cluster-status:
+	-kubectl -n argocd get application identity
+	-kubectl -n identity get pods,pvc -o wide
+	-kubectl -n identity get events --sort-by=.lastTimestamp | tail -25
+	-kubectl -n identity logs deployment/keycloak --all-containers --tail 60
+
+cluster-e2e:  ## the same checks as `make e2e`, then a restart of the database and Keycloak, then a check that nothing was lost
+	@scripts/with-cluster.sh python3 tests/e2e.py
+	kubectl -n identity rollout restart statefulset/postgres
+	kubectl -n identity rollout status statefulset/postgres --timeout=180s
+	kubectl -n identity rollout restart deployment/keycloak
+	kubectl -n identity rollout status deployment/keycloak --timeout=600s
+	@scripts/with-cluster.sh python3 tests/e2e.py --after-restart
+
+cluster-down:
+	kubectl -n argocd delete application/identity appproject/aegis-identity --ignore-not-found
+	kubectl delete namespace identity --ignore-not-found
