@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make sure Keycloak has what the agent services need, and print the agent service's client secret.
+"""Make sure Keycloak has what the agent services need, and put the agent service's client secret into the cluster.
 
 What it makes sure of, taking the definitions from realm.json so there is one place that says what they are:
   - the client `aegis-agents`, which the agent service signs in with (only as itself, never for a person),
@@ -8,8 +8,9 @@ What it makes sure of, taking the definitions from realm.json so there is one pl
 A Keycloak installed from today's realm.json already has both. One installed earlier does not, and Keycloak
 never re-reads realm.json for a realm that exists, so this script adds what is missing. It changes nothing else.
 
-The secret is printed alone on standard output so it can be piped straight into a Kubernetes Secret.
-Everything else goes to standard error. Settings come from the environment, as for add_users.py.
+The secret is made by Keycloak. This script hands it to kubectl on standard input, which stores it as the
+Secret `agents-client`. It is never printed and never part of a command line.
+Settings come from the environment, as for add_users.py. Run it with: make cluster-agent-client
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from __future__ import annotations
 import getpass
 import json
 import os
+import subprocess  # nosec B404 - runs kubectl, with fixed arguments
 import sys
 from pathlib import Path
 
@@ -54,6 +56,17 @@ def ensure(keycloak: Keycloak, wanted_clients: list[dict]) -> str:
     return secret["value"]
 
 
+def store(secret: str) -> None:
+    """Keep the secret in the cluster, for the agent service to mount. kubectl reads it from standard input."""
+    make = ["kubectl", "-n", "agents", "create", "secret", "generic", "agents-client", "--from-file=secret=/dev/stdin"]
+    make += ["--dry-run=client", "-o", "yaml"]
+    try:
+        manifest = subprocess.run(make, input=secret, capture_output=True, text=True, check=True).stdout  # noqa: S603  # nosec B603
+        subprocess.run(["kubectl", "apply", "-f", "-"], input=manifest, capture_output=True, text=True, check=True)  # noqa: S603, S607  # nosec B603 B607
+    except subprocess.CalledProcessError as failed:
+        raise RuntimeError(f"kubectl could not store the agent service's sign-in: {failed.stderr.strip()[:300]}") from None
+
+
 def main() -> int:
     try:
         keycloak = Keycloak(
@@ -62,11 +75,11 @@ def main() -> int:
             os.environ.get("KEYCLOAK_ADMIN_USER", "admin"),
             os.environ.get("KEYCLOAK_ADMIN_PASSWORD") or getpass.getpass("Keycloak admin password: "),
         )
-        secret = ensure(keycloak, json.loads(REALM_FILE.read_text())["clients"])
+        store(ensure(keycloak, json.loads(REALM_FILE.read_text())["clients"]))
     except (OSError, ValueError, RuntimeError) as problem:
         say(str(problem))
         return 2
-    sys.stdout.write(secret)
+    say("The agent service has its sign-in.")
     return 0
 
 

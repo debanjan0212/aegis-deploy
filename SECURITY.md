@@ -54,8 +54,8 @@ On every pull request, `ci` runs the script against a real Keycloak on Docker an
 - **The approval key is split.** The private half is a Secret mounted only in the agent service. The change tool gets
   the public half, as a ConfigMap, and so can check an approval and never make one. Both are made on the cluster by
   `scripts/cluster-secrets.sh`; the private half goes from `openssl` to `kubectl` through a pipe and never touches a disk.
-- **The agent service's sign-in is made by Keycloak**, fetched by a script and stored as a Secret. It is not in Git and
-  not in the realm file. The client can only sign in as itself: a person's password cannot be traded through it, and
+- **The agent service's sign-in is made by Keycloak**, fetched by a script and handed to `kubectl` on standard input,
+  which stores it as a Secret. It is never printed, not in Git and not in the realm file. The client can only sign in as itself: a person's password cannot be traded through it, and
   its token carries no group, so it can never pass as an admin. `make e2e` checks both against a real Keycloak.
 - **Every token names its audience.** Tokens from the console's sign-in and from the agent service carry `aegis-api`,
   and every service refuses a token without it.

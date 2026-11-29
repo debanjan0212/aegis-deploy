@@ -348,8 +348,7 @@ tests/e2e.py                 the same script against a real Keycloak
 tests/intruder.yaml          a pod that must not reach the database, for the network policy check
 agents/k8s/                  the agent services for a cluster: what is the same on every cluster
 clusters/kind/agents/        what a kind cluster adds: addresses, the policy, Kubernetes rights, the stand-in model, the demo
-identity/agent_client.py     gives the agent service its sign-in at Keycloak, also on a Keycloak installed earlier
-scripts/agent-client.sh      puts that sign-in into the cluster
+identity/agent_client.py     gives the agent service its sign-in at Keycloak and stores it in the cluster, also on a Keycloak installed earlier
 scripts/ask.py               asks the agents a question from a terminal
 tests/intruder-agents.yaml   a pod that must not reach the tools that make changes
 Makefile                     every command

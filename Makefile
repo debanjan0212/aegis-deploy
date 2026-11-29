@@ -102,7 +102,7 @@ cluster-up:  ## the Secrets first, then hand the rest to Argo CD and wait for it
 	@echo "Keycloak, the console and the agent services are running. Reach them with: make cluster-open"
 
 cluster-agent-client:  ## give the agent service its sign-in at Keycloak. Part of cluster-up; safe to run again
-	@scripts/with-cluster.sh scripts/agent-client.sh
+	@scripts/with-cluster.sh python3 identity/agent_client.py
 
 Q ?=
 cluster-ask:  ## ask the agents a question and print every step:  make cluster-ask Q="What is running in the demo namespace?"

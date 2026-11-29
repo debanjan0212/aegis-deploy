@@ -3,7 +3,7 @@
 #   for Keycloak    the admin password, the database password and the certificate
 #   for the console the key that seals its session cookie
 #   for the agents  the flight recorder's database password, and the key pair behind every approval
-# The agent service's own sign-in is not made here: Keycloak makes it, and scripts/agent-client.sh fetches it.
+# The agent service's own sign-in is not made here: Keycloak makes it, and identity/agent_client.py fetches it.
 # Each one is made once, from new random values, and is left alone when it already exists.
 set -euo pipefail
 
