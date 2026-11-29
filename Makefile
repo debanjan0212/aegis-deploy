@@ -26,10 +26,10 @@ up: $(ENV)
 	@echo "Caught emails:  http://localhost:8025"
 
 down:
-	$(COMPOSE) down
+	$(COMPOSE) stop
 
 reset:
-	$(COMPOSE) down --volumes
+	$(COMPOSE) down
 
 logs:
 	$(COMPOSE) logs --tail 100 keycloak

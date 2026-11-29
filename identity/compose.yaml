@@ -24,9 +24,10 @@ services:
       SMTP_SSL: ${SMTP_SSL:-false}
     ports:
       - "127.0.0.1:8080:8080"
+    # Users and settings live inside this container. `make down` stops it and keeps them.
+    # `make reset`, or a new Keycloak version in this file, starts from an empty realm: run `make users` again.
     volumes:
       - ./realm.json:/opt/keycloak/data/import/realm.json:ro
-      - keycloak-db:/opt/keycloak/data/h2
     depends_on:
       - mailpit
 
@@ -35,6 +36,3 @@ services:
     image: docker.io/axllent/mailpit:v1.34.0
     ports:
       - "127.0.0.1:8025:8025"
-
-volumes:
-  keycloak-db:
