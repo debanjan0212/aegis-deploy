@@ -1,0 +1,21 @@
+# Keycloak on a kind cluster, on your own machine or in CI.
+# You reach it through a port-forward, so its public address is https://localhost:8443.
+# Email goes to the mail catcher in the same namespace and never leaves the cluster.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: identity
+resources:
+  - ../../../identity
+  - mailpit.yaml
+configMapGenerator:
+  - name: keycloak-settings
+    literals:
+      - KC_HOSTNAME=https://localhost:8443
+      - SMTP_HOST=mailpit
+      - SMTP_PORT=1025
+      - SMTP_FROM=aegis@example.com
+      - SMTP_AUTH=false
+      - SMTP_USER=
+      - SMTP_PASSWORD=
+      - SMTP_STARTTLS=false
+      - SMTP_SSL=false

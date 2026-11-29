@@ -1,0 +1,10 @@
+# Everything for sign-in lives in this namespace.
+# The labels make Kubernetes refuse any pod here that asks for more than the "restricted" pod security standard allows:
+# no root, no extra privileges, no access to the node.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: identity
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
