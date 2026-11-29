@@ -72,7 +72,7 @@ class FakeKeycloak:
         self.mail = mail
         self.groups = dict(existing or {})  # email -> set of group names
         self.invite_fails = invite_fails
-        self.invited, self.passwords = [], {}
+        self.invited = []
 
     def group_ids(self):
         return {"admin": "admin", "read": "read"}
@@ -101,9 +101,6 @@ class FakeKeycloak:
             raise RuntimeError("mail server said no")
         self.invited.append(user_id)
 
-    def set_temporary_password(self, user_id, password):
-        self.passwords[user_id] = password
-
 
 def run_sync(keycloak, users, dry_run=False):
     with contextlib.redirect_stdout(io.StringIO()) as output:
@@ -117,10 +114,10 @@ ASHA = User("asha@example.com", "Asha", "Rao", "admin")
 class Sync(unittest.TestCase):
     def test_a_new_user_joins_the_group_and_is_invited(self):
         keycloak = FakeKeycloak()
-        (passwords, not_invited), _ = run_sync(keycloak, [ASHA])
+        not_invited, _ = run_sync(keycloak, [ASHA])
         self.assertEqual(keycloak.groups, {ASHA.email: {"admin"}})
         self.assertEqual(keycloak.invited, [ASHA.email])
-        self.assertEqual((passwords, not_invited), ({}, []))
+        self.assertEqual(not_invited, [])
 
     def test_a_second_run_changes_nothing_and_sends_no_second_email(self):
         keycloak = FakeKeycloak()
@@ -135,15 +132,16 @@ class Sync(unittest.TestCase):
         self.assertEqual(keycloak.groups[ASHA.email], {"admin"})
         self.assertEqual(keycloak.invited, [])
 
-    def test_without_a_mail_server_a_temporary_password_is_set_and_returned(self):
+    def test_without_a_mail_server_the_user_is_created_and_reported_as_not_invited(self):
         keycloak = FakeKeycloak(mail=False)
-        (passwords, _), _ = run_sync(keycloak, [ASHA])
-        self.assertEqual(keycloak.passwords[ASHA.email], passwords[ASHA.email])
-        self.assertGreaterEqual(len(passwords[ASHA.email]), 12)
+        not_invited, _ = run_sync(keycloak, [ASHA])
+        self.assertEqual(not_invited, [ASHA.email])
+        self.assertEqual(keycloak.groups[ASHA.email], {"admin"})
+        self.assertEqual(keycloak.invited, [])
 
     def test_a_failed_invite_is_reported_and_the_user_is_still_in_the_group(self):
         keycloak = FakeKeycloak(invite_fails=True)
-        (_, not_invited), _ = run_sync(keycloak, [ASHA])
+        not_invited, _ = run_sync(keycloak, [ASHA])
         self.assertEqual(not_invited, [ASHA.email])
         self.assertEqual(keycloak.groups[ASHA.email], {"admin"})
 

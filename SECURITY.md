@@ -20,7 +20,7 @@ In the users script (`identity/add_users.py`):
 - The admin password comes from the environment or a prompt. It is never a command-line argument and never written to a file.
 - It refuses plain `http` to any machine other than this one.
 - It checks the whole file before it creates anyone, and it never deletes anyone.
-- New users choose their own password through an emailed link. A temporary password is used only when Keycloak has no mail server, is printed once, and must be changed at first sign-in.
+- New users choose their own password through an emailed link. The script never sees, sets or prints a user's password.
 
 In the repository:
 

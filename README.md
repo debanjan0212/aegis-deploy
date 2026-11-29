@@ -110,7 +110,7 @@ python3 identity/add_users.py identity/users.csv --dry-run
 python3 identity/add_users.py identity/users.csv
 ```
 
-It asks for the admin password when `KEYCLOAK_ADMIN_PASSWORD` is not set. It refuses plain `http` to another machine, because that would send the password unprotected. If Keycloak has no mail server, it sets a temporary password for each new user and prints it once for you to pass on.
+It asks for the admin password when `KEYCLOAK_ADMIN_PASSWORD` is not set. It refuses plain `http` to another machine, because that would send the password unprotected. If Keycloak has no mail server, it still creates the users, lists them, and exits with an error. You then set each one's first password in the admin screen.
 
 ### If something goes wrong
 
@@ -121,7 +121,7 @@ It asks for the admin password when `KEYCLOAK_ADMIN_PASSWORD` is not set. It ref
 | `Cannot reach Keycloak` | It is not running | `make up` |
 | `Keycloak answered 401` | The password in `identity/.env` is not the one Keycloak was first started with | `make reset`, then `make up` and `make users` |
 | `line 3: group is 'owner', it must be admin or read` | A typo in the users file. Nothing was created | Fix the line and run again |
-| `These users exist but got no email` | The mail server refused | Fix Realm settings, Email. Then, for each user: Users, the user, Credentials, Credential reset |
+| `These users exist but got no email` | Keycloak has no mail server, or it refused | Fix Realm settings, Email. Then, for each user: Users, the user, Credentials, Credential reset |
 | The invite link has expired | Three days have passed | Users, the user, Credentials, Credential reset |
 | All users are gone after an upgrade | A new Keycloak version in `identity/compose.yaml` starts a new container | `make users` |
 

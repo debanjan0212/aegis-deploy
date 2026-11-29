@@ -7,8 +7,8 @@
 It is safe to run again. Existing users are not created twice and get no second email.
 A user whose group changed in the file is moved. Nobody is ever deleted.
 
-Each new user gets an email with a link to set their own password. If Keycloak has no mail
-server, the script sets a temporary password and prints it once, for you to pass on.
+Each new user gets an email with a link to set their own password. The script never sees or
+sets a user's password. If the email cannot be sent, it tells you which users still need one.
 
 Needs Python 3.11 or newer and nothing else. Settings come from the environment:
 
@@ -24,7 +24,6 @@ import getpass
 import json
 import os
 import re
-import secrets
 import sys
 import time
 import urllib.error
@@ -180,18 +179,11 @@ class Keycloak:
     def send_invite(self, user_id: str) -> None:
         self._call("PUT", f"/users/{user_id}/execute-actions-email?lifespan={INVITE_VALID_SECONDS}", json_body=["UPDATE_PASSWORD"])
 
-    def set_temporary_password(self, user_id: str, password: str) -> None:
-        self._call("PUT", f"/users/{user_id}/reset-password", json_body={"type": "password", "value": password, "temporary": True})
 
-
-def sync(keycloak: Keycloak, users: list[User], dry_run: bool) -> tuple[dict[str, str], list[str]]:
-    """Bring Keycloak in line with the file.
-
-    Returns the temporary passwords it had to set, by email, and the emails whose invite could not be sent.
-    """
+def sync(keycloak: Keycloak, users: list[User], dry_run: bool) -> list[str]:
+    """Bring Keycloak in line with the file. Returns the new users who got no invite, and so have no password yet."""
     group_ids = keycloak.group_ids()
     mail = keycloak.has_mail_server()
-    temporary_passwords: dict[str, str] = {}
     not_invited: list[str] = []
     would = "would be " if dry_run else ""
 
@@ -216,18 +208,16 @@ def sync(keycloak: Keycloak, users: list[User], dry_run: bool) -> tuple[dict[str
             if other in current:
                 keycloak.leave(user_id, group_ids[other])
 
-        if is_new and mail:
-            # A second run sees this user as "already there" and sends nothing, so a failed email must not pass quietly.
+        if is_new:
+            # A second run sees this user as "already there" and sends nothing, so a missing email must not pass quietly.
             try:
+                if not mail:
+                    raise RuntimeError("Keycloak has no mail server")
                 keycloak.send_invite(user_id)
                 print(f"{user.email}: created in {user.group}, invite emailed")
             except RuntimeError as problem:
                 not_invited.append(user.email)
-                print(f"{user.email}: created in {user.group}, but the invite email failed: {problem}")
-        elif is_new:
-            temporary_passwords[user.email] = secrets.token_urlsafe(12)
-            keycloak.set_temporary_password(user_id, temporary_passwords[user.email])
-            print(f"{user.email}: created in {user.group}, temporary password set")
+                print(f"{user.email}: created in {user.group}, but no invite was sent: {problem}")
         elif other in current:
             print(f"{user.email}: already there, {would}moved from {other} to {user.group}")
         elif user.group not in current:
@@ -235,7 +225,7 @@ def sync(keycloak: Keycloak, users: list[User], dry_run: bool) -> tuple[dict[str
         else:
             print(f"{user.email}: already there, no change")
 
-    return temporary_passwords, not_invited
+    return not_invited
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -252,20 +242,18 @@ def main(argv: list[str] | None = None) -> int:
             os.environ.get("KEYCLOAK_ADMIN_USER", "admin"),
             os.environ.get("KEYCLOAK_ADMIN_PASSWORD") or getpass.getpass("Keycloak admin password: "),
         )
-        temporary_passwords, not_invited = sync(keycloak, users, args.dry_run)
+        not_invited = sync(keycloak, users, args.dry_run)
     except (OSError, ValueError, RuntimeError) as problem:
         print(problem, file=sys.stderr)
         return 2
 
-    if temporary_passwords:
-        print("\nKeycloak has no mail server, so nobody was emailed.")
-        print("Pass each temporary password on yourself. Keycloak makes the user change it at first sign-in.")
-        for email, password in temporary_passwords.items():
-            print(f"  {email}  {password}")
     if not_invited:
         print("\nThese users exist but got no email: " + ", ".join(not_invited), file=sys.stderr)
-        print("Fix the mail settings, then send each one from the admin screen:", file=sys.stderr)
-        print("Users, the user, Credentials, Credential reset.", file=sys.stderr)
+        print(
+            "In the admin screen, fix Realm settings, Email. Then for each user: Users, the user, Credentials, Credential reset.",
+            file=sys.stderr,
+        )
+        print("Or set a first password for them there yourself, with Temporary switched on.", file=sys.stderr)
         return 1
     return 0
 
