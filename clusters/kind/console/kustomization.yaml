@@ -12,6 +12,10 @@ configMapGenerator:
       - OIDC_ISSUER=https://localhost:8443/realms/aegis
       - OIDC_CLIENT_ID=aegis-web
       - APP_URL=http://localhost:3000
+      # Where the Ask page sends questions and reads the record. Plain addresses inside the cluster;
+      # the network policies in agents/ let the console reach these two and nothing else there.
+      - AGENTS_URL=http://agents.agents.svc:8083
+      - CLIO_URL=http://clio.agents.svc:8081
 # What the console needs on kind to reach Keycloak, and nowhere else.
 #
 # A real cluster has a name for Keycloak that works in a browser and inside the cluster alike. kind has none:
@@ -42,7 +46,7 @@ patches:
                     readOnly: true
               - name: localhost-to-keycloak
                 # The console's own image, used here only for the Node.js in it.
-                image: ghcr.io/debanjan0212/aegis-web:0.1.0
+                image: ghcr.io/debanjan0212/aegis-web:0.2.0
                 args:
                   - --eval
                   - |
