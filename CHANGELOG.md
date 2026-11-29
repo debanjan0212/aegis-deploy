@@ -11,3 +11,5 @@
 - Keycloak on a cluster through Argo CD: production mode, https only, PostgreSQL on its own disk. Set up for kind, with `make cluster-up`, `cluster-users`, `cluster-open`, `cluster-status` and `cluster-down`
 - Pods run as a normal user with a read-only file system under the restricted pod security standard, and network policies let only Keycloak reach the database
 - CI installs it on a kind cluster, runs the end-to-end checks, restarts the database and Keycloak, and checks that nothing was lost
+- The console on the cluster, next to Keycloak: `make cluster-up` installs both, and `make cluster-open` opens the console on http://localhost:3000
+- CI signs in at the console on the kind cluster as an admin and as a reader
