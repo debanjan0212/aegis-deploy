@@ -50,6 +50,9 @@
       "attributes": {
         "pkce.code.challenge.method": "S256"
       },
+      "fullScopeAllowed": false,
+      "defaultClientScopes": ["basic", "acr", "web-origins", "profile", "email", "roles", "kc-admin-api"],
+      "optionalClientScopes": [],
       "protocolMappers": [
         {
           "name": "groups",
@@ -66,6 +69,11 @@
       ]
     }
   ],
+  "clientScopeMappings": {
+    "realm-management": [
+      { "client": "aegis-web", "roles": ["manage-users", "view-users", "query-users", "query-groups"] }
+    ]
+  },
   "smtpServer": {
     "host": "${SMTP_HOST}",
     "port": "${SMTP_PORT}",

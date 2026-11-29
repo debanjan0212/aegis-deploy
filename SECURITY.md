@@ -13,6 +13,8 @@ In the realm (`identity/realm.json`):
 - Repeated wrong passwords lock the account for a while.
 - Sign-ins and admin actions are recorded.
 - The console's sign-in client holds no secret, uses PKCE, and has password sign-in switched off.
+- A token issued to the console carries four roles at most: manage users, view users, query users, query groups. Someone who holds more in Keycloak does not bring it into the console.
+- Opening the invite link is what proves an email address. Nobody can set a password without the email.
 - Members of `admin` can manage users. Members of `read` are refused. CI signs in as one of each and checks both.
 
 In the users script (`identity/add_users.py`):
