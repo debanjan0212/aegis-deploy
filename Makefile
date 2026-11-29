@@ -60,9 +60,9 @@ lint:
 	python3 -m json.tool identity/realm.json >/dev/null
 	bash -n scripts/*.sh
 	kubectl kustomize clusters/kind/identity >/dev/null
-	@for image in quay.io/keycloak/keycloak docker.io/axllent/mailpit; do \
-		versions="$$(grep -rhoE "$$image:[v0-9.]+" identity clusters | sort -u)"; \
-		[ "$$(echo "$$versions" | wc -l)" = 1 ] || { echo "The laptop and the cluster name different versions:"; echo "$$versions"; exit 1; }; \
+	@for image in quay.io/keycloak/keycloak docker.io/axllent/mailpit docker.io/library/postgres; do \
+		versions="$$(grep -rhoE "$$image:[v0-9.]+" identity clusters tests | sort -u)"; \
+		[ "$$(echo "$$versions" | wc -l)" = 1 ] || { echo "One image is named with different versions:"; echo "$$versions"; exit 1; }; \
 	done
 
 test:  ## needs no Keycloak
@@ -99,8 +99,13 @@ cluster-status:
 	-kubectl -n identity get events --sort-by=.lastTimestamp | tail -25
 	-kubectl -n identity logs deployment/keycloak --all-containers --tail 60
 
-cluster-e2e:  ## the same checks as `make e2e`, then a restart of the database and Keycloak, then a check that nothing was lost
+cluster-e2e:  ## the same checks as `make e2e`, the network policy, a restart of the database and Keycloak, and a check that nothing was lost
 	@scripts/with-cluster.sh python3 tests/e2e.py
+	@kubectl apply -f tests/intruder.yaml
+	@kubectl -n identity wait pod/intruder --for=jsonpath='{.status.phase}'=Failed --timeout=120s >/dev/null \
+		|| { echo "FAIL  a pod that is not Keycloak reached the database. The cluster is not enforcing the network policy."; kubectl -n identity delete pod intruder; exit 1; }
+	@kubectl -n identity delete pod intruder >/dev/null
+	@echo "ok    a pod that is not Keycloak cannot reach the database"
 	kubectl -n identity rollout restart statefulset/postgres
 	kubectl -n identity rollout status statefulset/postgres --timeout=180s
 	kubectl -n identity rollout restart deployment/keycloak

@@ -62,10 +62,6 @@ spec:
           envFrom:
             - configMapRef:
                 name: keycloak-settings
-            # A real mail server's user and password go in this Secret. It may be absent.
-            - secretRef:
-                name: keycloak-smtp
-                optional: true
           env:
             - name: KC_DB
               value: postgres
