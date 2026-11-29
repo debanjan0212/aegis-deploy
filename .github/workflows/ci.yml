@@ -1,6 +1,8 @@
-# Two jobs. The first lints and runs the tests that need no Keycloak.
+# Three jobs. The first lints and runs the tests that need no Keycloak.
 # The second starts the real Keycloak from identity/compose.yaml, adds users with the script,
 # and checks what Keycloak and the mail catcher hold afterwards.
+# The third makes a kind cluster with Argo CD, lets Argo CD install Keycloak in production mode from this commit,
+# runs the same checks against it, restarts Keycloak and its database, and checks that nothing was lost.
 name: ci
 
 on:
@@ -40,3 +42,44 @@ jobs:
       - name: Stop and delete everything
         if: always()
         run: make reset
+
+  cluster:
+    name: Keycloak on a cluster through Argo CD (kind, with a restart)
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TG_NON_INTERACTIVE: "true"
+      # Argo CD fetches this repository itself, so it has to be told which commit to install: the one under test.
+      REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: aegis-deploy
+          persist-credentials: false
+      - name: Fetch aegis-infra, which makes the cluster and puts Argo CD on it
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: debanjan0212/aegis-infra
+          ref: 73dcd360754286ee93795706b4f4d18f99910661 # main
+          path: aegis-infra
+          persist-credentials: false
+      - name: Install the tools aegis-infra is tested with
+        run: aegis-infra/scripts/install-tools.sh
+      - name: Make a passphrase for this run's state
+        run: |
+          passphrase="$(openssl rand -hex 24)"
+          echo "::add-mask::$passphrase"
+          echo "TF_VAR_state_passphrase=$passphrase" >>"$GITHUB_ENV"
+      - name: Create a kind cluster with Argo CD on it
+        run: |
+          make -C aegis-infra apply
+          make -C aegis-infra kubeconfig
+          echo "KUBECONFIG=$PWD/aegis-infra/kubeconfig-local-kind.yaml" >>"$GITHUB_ENV"
+      - name: Install Keycloak through Argo CD
+        run: make -C aegis-deploy cluster-up
+      - name: Add users, check, restart, check again
+        run: make -C aegis-deploy cluster-e2e
+      - name: Show what the cluster was doing (only when a step failed)
+        if: failure()
+        run: make -C aegis-deploy cluster-status
