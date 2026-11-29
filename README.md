@@ -309,6 +309,7 @@ through sign-in, the policy, the tools and the record. It costs nothing. A real 
 | What you see | Why | Fix |
 |---|---|---|
 | A pod in `agents` shows `ErrImagePull` | That version of the image is not published, or its package on ghcr.io is private | Publish it by merging to `main` in its repository. If it is private: the repository, Packages, the package, Package settings, make it public |
+| `agents`, `iris` or `clio` restarts with `invalid literal for int() ... 'tcp://10.96...'` | Kubernetes gave the pod a variable named after a Service (`AGENTS_PORT=tcp://...`), and the service read it as its port number | Keep `enableServiceLinks: false` in the pod, as the manifests here have it |
 | The `agents` pod stays `ContainerCreating` | It waits for its sign-in Secret, which is made after Keycloak is up | `make cluster-agent-client` |
 | `make cluster-ask` says the agent services are not running yet | The `agents` or `clio` pod is not ready | `make cluster-status` shows the pods and their logs |
 | A run ends with `sign-in: the identity provider refused the agent service` | Keycloak was reinstalled and made a new secret | `make cluster-agent-client`, then `kubectl -n agents rollout restart deployment/agents` |

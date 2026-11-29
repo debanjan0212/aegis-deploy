@@ -27,6 +27,9 @@ spec:
       labels:
         app.kubernetes.io/name: agents
     spec:
+      # Kubernetes would otherwise hand every pod a variable per Service, such as AGENTS_PORT=tcp://10.96.0.1:8083.
+      # The services read AGENTS_PORT, IRIS_PORT and CLIO_PORT as a port number, and stop when it is an address.
+      enableServiceLinks: false
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
