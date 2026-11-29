@@ -32,7 +32,8 @@ On a cluster (`identity/k8s/`, `clusters/`, `argocd/`):
 - The local certificate authority's private key is deleted as soon as Keycloak's certificate is signed.
 - Every pod runs as a normal user, with a read-only file system, no extra privileges and the default seccomp profile. The namespace enforces the `restricted` pod security standard, so Kubernetes refuses a pod that asks for more.
 - Network policy: only Keycloak reaches the database and the mail catcher. Nothing in the cluster reaches Keycloak's health port. CI starts a pod that is not Keycloak and checks that the database refuses it.
-- Argo CD's project for this application may read this repository only and write to the `identity` namespace only. A change made by hand on the cluster is undone.
+- The console runs in its own namespace under the same rules: a normal user, a read-only file system, the `restricted` standard. Nothing in the cluster may connect to it. Its session key is made inside the cluster and is never in Git.
+- Argo CD has one project for each of the two applications. Each may read this repository only and write to its own namespace only. A change made by hand on the cluster is undone.
 
 In the repository:
 
@@ -50,6 +51,7 @@ On every pull request, `ci` runs the script against a real Keycloak on Docker an
 - The Secrets are ordinary Kubernetes Secrets. Whether they are encrypted on disk depends on the cluster.
 - The network policy limits who may connect to the pods. It does not limit where the pods may connect to.
 - The first admin account is the one Keycloak creates at start. Keycloak advises replacing it with a personal admin account and deleting it.
-- The three container images are pinned by version tag, not by digest.
+- On kind you reach the console over plain http on localhost, through a port-forward. Serving it on https under a real name comes with a real cluster.
+- The four container images are pinned by version tag, not by digest.
 - The users script signs in as the Keycloak admin. A dedicated account that can only manage users would be tighter.
 - Branch protection on `main` is set in the repository settings by the owner, not from code.

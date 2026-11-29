@@ -2,12 +2,12 @@
 
 What runs on the Aegis clusters, and how it is set up. Argo CD installs things from this repository.
 
-The first piece is sign-in: Keycloak with two groups, `admin` and `read`, a screen to manage users, and a script that creates users from a file. There are two ways to run it, and both cost nothing.
+Two pieces are here. Sign-in: Keycloak with two groups, `admin` and `read`, and a script that creates users from a file. And the console from [aegis-web](https://github.com/debanjan0212/aegis-web), where people sign in and an admin manages people from a screen. There are two ways to run them, and both cost nothing.
 
 | Where | How | For |
 |---|---|---|
-| Your laptop | Docker, `make up` | Trying things out, and building the console against it |
-| A cluster | Argo CD, `make cluster-up` | Production mode: https only, PostgreSQL, data that survives restarts. Tested on a kind cluster |
+| Your laptop | Docker, `make up` | Keycloak only. For trying things out, and for building the console against it |
+| A cluster | Argo CD, `make cluster-up` | Keycloak in production mode (https only, PostgreSQL, data that survives restarts) and the console. Tested on a kind cluster |
 
 ![ci](https://github.com/debanjan0212/aegis-deploy/actions/workflows/ci.yml/badge.svg) ![security](https://github.com/debanjan0212/aegis-deploy/actions/workflows/security.yml/badge.svg)
 
@@ -130,16 +130,18 @@ It asks for the admin password when `KEYCLOAK_ADMIN_PASSWORD` is not set. It ref
 | The invite link has expired | Three days have passed | Users, the user, Credentials, Credential reset |
 | All users are gone after an upgrade | A new Keycloak version in `identity/compose.yaml` starts a new container | `make users` |
 
-## Runbook: Keycloak on a cluster, through Argo CD
+## Runbook: Keycloak and the console on a cluster, through Argo CD
 
 ```text
   make cluster-up  -->  Argo CD  --reads this repository-->  namespace "identity"
                                                                Keycloak     https only, production mode
                                                                PostgreSQL   its own disk
                                                                mail catcher on kind only
+                                                             namespace "console"
+                                                               the console  signs people in at Keycloak
 ```
 
-What is here is set up for a kind cluster, the free one on your own machine. Keycloak answers on https://localhost:8443 through a port-forward. Other clusters need their own folder under `clusters/`, and that is not here yet.
+What is here is set up for a kind cluster, the free one on your own machine. You reach the console on http://localhost:3000 and Keycloak on https://localhost:8443, both through a port-forward. Other clusters need their own folder under `clusters/`, and that is not here yet.
 
 ### Before you start
 
@@ -157,7 +159,7 @@ What is here is set up for a kind cluster, the free one on your own machine. Key
    | Python | 3.11 or newer | `python3 --version` |
    | make, curl, openssl, git | any | `make --version` |
 
-3. Keep ports 8443 and 8025 free. If Keycloak from `make up` is running, stop it with `make down`, because both use 8025.
+3. Keep ports 3000, 8443 and 8025 free. If Keycloak from `make up` is running, stop it with `make down`, because both use 8025. Stop a console started with `make dev` too.
 
 4. Give Docker about 4 GB of memory for the cluster. Keycloak asks for 1 GB of it.
 
@@ -169,7 +171,7 @@ What is here is set up for a kind cluster, the free one on your own machine. Key
    make cluster-up
    ```
 
-   This first creates three Secrets in the cluster, from new random values: the admin password, the database password and a certificate. They are never in Git. Then it hands the rest to Argo CD and waits. The first start takes a few minutes, because the images are downloaded and Keycloak creates its database tables.
+   This first creates four Secrets in the cluster, from new random values: Keycloak's admin password, the database password, a certificate, and the key that seals the console's session cookie. They are never in Git. Then it hands the rest to Argo CD and waits. The first start takes a few minutes, because the images are downloaded and Keycloak creates its database tables.
 
 2. Create your users, from the same file as on the laptop.
 
@@ -177,15 +179,15 @@ What is here is set up for a kind cluster, the free one on your own machine. Key
    make cluster-users
    ```
 
-3. Open it. This keeps Keycloak and the mail catcher reachable until you press Ctrl-C.
+3. Open it. This keeps the console, Keycloak and the mail catcher reachable until you press Ctrl-C.
 
    ```bash
    make cluster-open
    ```
 
-   - https://localhost:8443/admin is the admin screen. Your browser warns about the certificate, because it comes from the local certificate authority made in step 1. Accept it.
-   - http://localhost:8025 shows the invite emails.
-   - The admin user is `admin`. Print its password with:
+   - http://localhost:8025 shows the invite emails. Open yours and choose a password. Your browser warns about the certificate on the way, because it comes from the local certificate authority made in step 1. Accept it.
+   - http://localhost:3000 is the console. Press Sign in, type your password on Keycloak's page, and you land on Overview.
+   - https://localhost:8443/admin is Keycloak's own admin screen. Its user is `admin`. Print its password with:
 
      ```bash
      kubectl -n identity get secret keycloak-admin -o jsonpath='{.data.password}' | base64 -d
@@ -193,16 +195,11 @@ What is here is set up for a kind cluster, the free one on your own machine. Key
 
 ### After
 
-1. Change it through Git. Edit a file under `identity/k8s/` or `clusters/kind/identity/`, and merge it to `main`. Argo CD applies it within about three minutes. A change made by hand on the cluster is undone the same way.
+1. Change it through Git. Edit a file under `identity/k8s/`, `console/k8s/` or `clusters/kind/`, and merge it to `main`. Argo CD applies it within about three minutes. A change made by hand on the cluster is undone the same way.
 
 2. Know what survives. Users and settings live in PostgreSQL, on a disk of its own. Restarting the pods, or running `make cluster-up` again, keeps them. `make cluster-down` deletes them.
 
-3. Use the console with it. In [aegis-web](https://github.com/debanjan0212/aegis-web), with `make cluster-open` running in another terminal:
-
-   ```bash
-   kubectl -n identity get secret keycloak-tls -o jsonpath='{.data.ca\.crt}' | base64 -d > /tmp/aegis-local-ca.crt
-   OIDC_ISSUER=https://localhost:8443/realms/aegis NODE_EXTRA_CA_CERTS=/tmp/aegis-local-ca.crt make dev
-   ```
+3. Move to a new console. aegis-web publishes an image each time the `version` in its `package.json` rises. Put the new version in `console/k8s/console.yaml` and `clusters/kind/console/kustomization.yaml`, and merge. `make lint` fails when the two differ.
 
 4. Renew the certificate once a year. It is valid for 397 days.
 
@@ -210,6 +207,7 @@ What is here is set up for a kind cluster, the free one on your own machine. Key
    kubectl -n identity delete secret keycloak-tls
    make cluster-up
    kubectl -n identity rollout restart deployment/keycloak
+   kubectl -n console rollout restart deployment/console
    ```
 
 5. See what is going on.
@@ -231,7 +229,10 @@ What is here is set up for a kind cluster, the free one on your own machine. Key
 | `make cluster-up` stops with `Argo CD says: ...` | A pod could not start in ten minutes, or an image is still downloading | `make cluster-status` shows the pods, the events and Keycloak's log. Then `make cluster-up` again |
 | `no matches for kind "Application"` | The cluster has no Argo CD | Finish the aegis-infra runbook first |
 | A pod stays `Pending` | The cluster has no room, or no default storage | `kubectl -n identity describe pod <name>` says which |
-| `Keycloak did not answer on https://localhost:8443` | Port 8443 is in use on your machine, or the pod is not running | Free the port. Then `make cluster-status` |
+| The console pod shows `ErrImagePull` or `ImagePullBackOff` | That version of the console image is not published, or the package on ghcr.io is still private | On GitHub open aegis-web, Packages, `aegis-web`, Package settings, and change the visibility to public. Check that the `publish` workflow ran |
+| After Sign in, the browser cannot open `localhost:8443` | `make cluster-open` is not running | Run it, and keep it open |
+| The console says "The sign-in service did not answer" | Keycloak is not ready, or its certificate was renewed and the console still trusts the old one | `make cluster-status`. After a renewal, restart the console as in step 4 above |
+| `Keycloak on https://localhost:8443 or the console on http://localhost:3000 did not answer` | One of the ports is in use on your machine, or a pod is not running | Free the port. Then `make cluster-status` |
 | `certificate verify failed` from the users script | It was run without the wrapper that trusts the local certificate | Use `make cluster-users` |
 | Keycloak's log says `password authentication failed` | The database Secret was deleted while the disk was kept | `make cluster-down`, then `make cluster-up` and `make cluster-users` |
 | A change to `identity/realm.json` does nothing | The realm file is read only when the realm is first created | Change it in the admin screen, or start again with `make cluster-down` |
@@ -258,10 +259,12 @@ identity/.env.example        the settings for real email
 identity/k8s/                Keycloak for a cluster: what is the same on every cluster
 identity/kustomization.yaml  puts identity/k8s/ and the realm file together
 clusters/kind/identity/      what a kind cluster adds: its address and the mail catcher
-argocd/identity.yaml         tells Argo CD which folder to keep the cluster equal to
-scripts/cluster-secrets.sh   makes the three Secrets that are never in Git
+console/k8s/                 the console for a cluster: what is the same on every cluster
+clusters/kind/console/       what a kind cluster adds: the addresses, and a helper to reach Keycloak
+argocd/                      tells Argo CD which folders to keep the cluster equal to
+scripts/cluster-secrets.sh   makes the Secrets that are never in Git
 scripts/make-tls.sh          makes the local certificate
-scripts/with-cluster.sh      runs a command with the cluster's Keycloak reachable and trusted
+scripts/with-cluster.sh      runs a command with the console and Keycloak on the cluster reachable
 tests/test_add_users.py      tests that need no Keycloak
 tests/e2e.py                 the same script against a real Keycloak
 tests/intruder.yaml          a pod that must not reach the database, for the network policy check
@@ -274,7 +277,7 @@ Makefile                     every command
 make install   # installs ruff, by exact version and checksum
 make check     # lint, and the tests that need no Keycloak. Needs kubectl, to build the cluster files
 make up && make e2e                   # the script against the real Keycloak on your machine
-make cluster-up && make cluster-e2e   # the same against a cluster, then a restart, then a check that nothing was lost
+make cluster-up && make cluster-e2e   # the same against a cluster, a sign-in at the console, a restart, and a check that nothing was lost
 ```
 
 CI runs all of them on every pull request, the last one on a kind cluster it creates with aegis-infra. The end-to-end checks use `example.com` addresses and the mail catcher, and they need an empty realm.
@@ -284,7 +287,7 @@ CI runs all of them on every pull request, the last one on a kind cluster it cre
 - Clusters other than kind. A real cluster needs its own folder under `clusters/`, with a real address, a real certificate, a way in from outside and a real mail server.
 - PostgreSQL with failover and backups. There is one database pod and nothing copies its disk.
 - More than one Keycloak pod. The files allow it, and it has not been tried.
-- The console on the cluster. It still runs on your machine.
+- A way in without a port-forward. A real cluster needs a gateway, and real names and certificates for the console and Keycloak.
 - Tenants. Organizations are switched on in the realm, but nothing creates them yet.
 - Okta or Microsoft Entra in place of Keycloak. Sign-in will work by changing settings. The users script talks to Keycloak's own admin API and would need its own version for each.
 
