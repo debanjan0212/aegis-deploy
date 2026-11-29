@@ -8,3 +8,6 @@
 - Fixed: the link in an invite now goes straight to choosing a password. Before, Keycloak stopped the person after the click and sent a second email asking them to verify their address.
 - Fixed: Keycloak's admin API now accepts the console's tokens. Keycloak 26.8 checks for the `kc-admin-api` scope, and the console's client did not have it.
 - The console's client no longer has "full scope". Its tokens carry the four user-management roles and nothing else the person may hold.
+- Keycloak on a cluster through Argo CD: production mode, https only, PostgreSQL on its own disk. Set up for kind, with `make cluster-up`, `cluster-users`, `cluster-open`, `cluster-status` and `cluster-down`
+- Pods run as a normal user with a read-only file system under the restricted pod security standard, and network policies let only Keycloak reach the database
+- CI installs it on a kind cluster, runs the end-to-end checks, restarts the database and Keycloak, and checks that nothing was lost
