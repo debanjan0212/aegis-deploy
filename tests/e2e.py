@@ -80,17 +80,54 @@ def accept_invite(email: str, password: str) -> str:
     return browser.open(html.unescape(form.group(1)), data=fields, timeout=10).read().decode()
 
 
-def sign_in_at_console(email: str, password: str) -> tuple[str, str]:
-    """Signs in at the console the way a browser does. Returns the page it lands on, and the People page."""
+def console_session(email: str, password: str) -> tuple[urllib.request.OpenerDirector, str]:
+    """Signs in at the console the way a browser does. Returns the signed-in browser and the page it lands on."""
     browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
     # The console sends the browser to Keycloak, so this is Keycloak's sign-in page.
     page = browser.open(f"{CONSOLE}/auth/login", timeout=20).read().decode()
     form = re.search(r'<form[^>]*action="([^"]+)"', page).group(1)
     fields = urllib.parse.urlencode({"username": email, "password": password}).encode()
     # Keycloak sends the browser back to the console, which trades the code for tokens and shows Overview.
-    landed = browser.open(html.unescape(form), data=fields, timeout=20).read().decode()
-    people = browser.open(f"{CONSOLE}/people", timeout=20).read().decode()
-    return landed, people
+    return browser, browser.open(html.unescape(form), data=fields, timeout=20).read().decode()
+
+
+def sign_in_at_console(email: str, password: str) -> tuple[str, str]:
+    """Signs in at the console. Returns the page it lands on, and the People page."""
+    browser, landed = console_session(email, password)
+    return landed, browser.open(f"{CONSOLE}/people", timeout=20).read().decode()
+
+
+def press(browser: urllib.request.OpenerDirector, address: str, marker: str, fields: dict[str, str]) -> tuple[str, str]:
+    """Sends the form that holds `marker` on a console page, the way a browser with JavaScript off does.
+
+    The hidden fields the page put in the form go along, as they would from a browser. Returns the address and page it ends on.
+    """
+    page = browser.open(address, timeout=20).read().decode()
+    form = next((found for found in re.findall(r"<form\b.*?</form>", page, re.DOTALL) if marker in found), None)
+    if form is None:
+        return address, page
+    sent = {}
+    for tag in re.findall(r"<input\b[^>]*>", form):
+        name, value = re.search(r'name="([^"]*)"', tag), re.search(r'value="([^"]*)"', tag)
+        if 'type="hidden"' in tag and name:
+            sent[html.unescape(name.group(1))] = html.unescape(value.group(1)) if value else ""
+    edge = secrets.token_hex(16)
+    parts = [f'--{edge}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n' for name, value in (sent | fields).items()]
+    headers = {"Content-Type": f"multipart/form-data; boundary={edge}", "Origin": CONSOLE}
+    request = urllib.request.Request(address, data=("".join(parts) + f"--{edge}--\r\n").encode(), headers=headers)  # noqa: S310
+    with browser.open(request, timeout=40) as response:  # nosec B310 - the console's own address
+        return response.geturl(), response.read().decode()
+
+
+def watch(browser: urllib.request.OpenerDirector, address: str, until: tuple[str, ...], seconds: int = 90) -> tuple[str, str]:
+    """Reloads a run's page in the console until its state is one of `until`. Returns the state and the page."""
+    deadline = time.monotonic() + seconds
+    while True:
+        page = browser.open(address, timeout=20).read().decode()
+        state = re.search(r'class="state ([a-z_]+)"', page)
+        if (state and state.group(1) in until) or time.monotonic() > deadline:
+            return (state.group(1) if state else ""), page
+        time.sleep(1)
 
 
 def status_of_user_listing(keycloak: Keycloak, email: str, password: str) -> int:
@@ -226,6 +263,35 @@ def agents(keycloak: Keycloak, password: str) -> None:
     check(call(f"{CLIO}/v1/events", reader, run["events"][0])[0] == 403, "a person cannot write to the flight recorder")
 
 
+def console_asks(password: str) -> None:
+    """The same two questions, this time typed into the console that runs on the cluster."""
+    print("\n-- the console asks the agents, shows the run, and an admin approves a change in it")
+    (reader, _), (admin, _) = console_session(READER, password), console_session(ADMIN, password)
+    question = "What is running in the demo namespace?"
+    address, page = press(reader, f"{CONSOLE}/ask", 'name="question"', {"question": question})
+    if "/runs/" not in address:
+        print("the console answered:", " ".join(re.findall(r'role="status"[^>]*>([^<]*)<', page)) or page[:600])
+    check("/runs/" in address, "a question typed into the console starts a run and opens its page")
+    state, page = watch(reader, address, ("done", "failed", "refused"))
+    answer = re.search(r'data-testid="answer"[^>]*>([^<]*)<', page)
+    check(state == "done" and bool(answer) and "hello-" in answer.group(1), "the console shows the answer, which names the pod in demo")
+    check("Record intact" in page, "the console shows that the record of the run is intact")
+    check(question in reader.open(f"{CONSOLE}/ask", timeout=20).read().decode(), "the Ask page lists it under recent questions")
+
+    before = restarted_at()
+    address, _ = press(reader, f"{CONSOLE}/ask", 'name="question"', {"question": "Please restart hello in demo"})
+    state, page = watch(reader, address, ("waiting_for_a_person", "done", "failed", "refused"))
+    check(
+        state == "waiting_for_a_person" and "Only an admin can approve or refuse it" in page and 'name="fingerprint"' not in page,
+        "the reader sees the change waiting, and is given no way to approve it",
+    )
+    check(restarted_at() == before, "nothing has been restarted so far")
+    landed, _ = press(admin, address, 'name="fingerprint"', {"go": "yes"})
+    check("notice=approved" in landed, "the admin presses Approve in the console")
+    state, _ = watch(admin, address, ("done", "failed", "refused"))
+    check(state == "done" and restarted_at() not in ("", before), "the run finishes and Kubernetes shows the deployment was restarted")
+
+
 def check(condition: bool, what: str) -> None:
     print(("ok    " if condition else "FAIL  ") + what)
     if not condition:
@@ -298,6 +364,8 @@ def main() -> None:
 
     if AGENTS:
         agents(keycloak, password)
+    if AGENTS and CONSOLE:
+        console_asks(password)
 
     print("\nAll checks passed.")
 

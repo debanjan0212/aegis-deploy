@@ -9,6 +9,11 @@
 - `make cluster-ask` asks a question from a terminal. `make cluster-e2e` now also asks as a reader, approves a restart
   as an admin and checks with Kubernetes that it happened.
 
+- The console on the cluster is aegis-web 0.2.0 and knows where the agent service and the flight recorder are, so
+  people ask and approve on its Ask page. `make cluster-e2e` asks and approves through the console as well.
+- Every pod in `agents` has `enableServiceLinks: false`. Without it Kubernetes hands `AGENTS_PORT=tcp://...` to
+  services that read that name as a port number.
+
 ## 0.1.0 (not tagged yet)
 
 - The `aegis` realm with `admin` and `read` groups and the console's sign-in client

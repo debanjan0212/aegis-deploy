@@ -69,7 +69,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: debanjan0212/aegis-web
-          ref: 2aa3eccf0f8031be7d4f01f0a0f9f5702e0e57ce # main
+          ref: 3c6980d96ada2905a92dfddb211ae49c524fd8cc # main
           path: aegis-web
           persist-credentials: false
       - name: Install the tools aegis-infra is tested with
