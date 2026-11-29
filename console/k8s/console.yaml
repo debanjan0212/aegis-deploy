@@ -1,0 +1,72 @@
+# The Aegis console, from the image aegis-web publishes.
+# Where sign-in happens and the address people type come from the ConfigMap console-settings,
+# which each folder under clusters/ writes. The session key is a Secret made by `make cluster-up`, never in Git.
+apiVersion: v1
+kind: Service
+metadata:
+  name: console
+spec:
+  selector:
+    app.kubernetes.io/name: console
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: console
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: console
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: console
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: console
+          image: ghcr.io/debanjan0212/aegis-web:0.1.0
+          envFrom:
+            - configMapRef:
+                name: console-settings
+          env:
+            - name: SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: console-session
+                  key: secret
+          ports:
+            - name: http
+              containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /sign-in
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /sign-in
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

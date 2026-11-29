@@ -1,0 +1,9 @@
+# The console's own namespace. As in identity, Kubernetes refuses any pod here that asks for more
+# than the "restricted" pod security standard allows.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: console
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

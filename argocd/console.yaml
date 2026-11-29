@@ -1,0 +1,44 @@
+# Tells Argo CD to keep the console namespace the same as one folder of this repository.
+# `make cluster-up` applies this file after argocd/identity.yaml.
+#
+# As with identity, the project is the fence: this repository only, the console namespace only.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: aegis-console
+  namespace: argocd
+spec:
+  description: The Aegis console
+  sourceRepos:
+    - https://github.com/debanjan0212/aegis-deploy
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: console
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: console
+  namespace: argocd
+spec:
+  project: aegis-console
+  source:
+    repoURL: https://github.com/debanjan0212/aegis-deploy
+    targetRevision: main
+    path: clusters/kind/console
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: console
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
