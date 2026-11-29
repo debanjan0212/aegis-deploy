@@ -177,7 +177,10 @@ class Keycloak:
         self._call("DELETE", f"/users/{user_id}/groups/{group_id}")
 
     def send_invite(self, user_id: str) -> None:
-        self._call("PUT", f"/users/{user_id}/execute-actions-email?lifespan={INVITE_VALID_SECONDS}", json_body=["UPDATE_PASSWORD"])
+        # VERIFY_EMAIL is in the list so that opening the link counts as proof that the mailbox is theirs.
+        # Without it Keycloak stops the person after the click and sends a second email asking them to verify.
+        actions = ["UPDATE_PASSWORD", "VERIFY_EMAIL"]
+        self._call("PUT", f"/users/{user_id}/execute-actions-email?lifespan={INVITE_VALID_SECONDS}", json_body=actions)
 
 
 def sync(keycloak: Keycloak, users: list[User], dry_run: bool) -> list[str]:

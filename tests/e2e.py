@@ -5,8 +5,11 @@
 It uses example.com addresses only, and every email it causes lands in the local mail catcher.
 """
 
+import html
+import http.cookiejar
 import json
 import os
+import re
 import secrets
 import subprocess  # nosec B404
 import sys
@@ -39,6 +42,32 @@ def add_users(rows: str, *flags: str) -> subprocess.CompletedProcess:
 def emails_caught() -> list[str]:
     with urllib.request.urlopen(f"{MAILPIT}/api/v1/messages", timeout=10) as response:  # nosec B310
         return sorted(to["Address"] for message in json.load(response)["messages"] for to in message["To"])
+
+
+def accept_invite(email: str, password: str) -> str:
+    """What the invited person does: open the link in the email, press "proceed", choose a password.
+
+    Returns the last page Keycloak showed, or the page it stopped on when there was no password form.
+    """
+    query = urllib.parse.urlencode({"query": f"to:{email}"})
+    with urllib.request.urlopen(f"{MAILPIT}/api/v1/search?{query}", timeout=10) as response:  # nosec B310
+        message_id = json.load(response)["messages"][0]["ID"]
+    with urllib.request.urlopen(f"{MAILPIT}/api/v1/message/{message_id}", timeout=10) as response:  # nosec B310
+        link = re.search(r"http\S+action-token\S+", json.load(response)["Text"]).group(0)
+
+    cookies = http.cookiejar.CookieJar()
+    browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cookies))
+    page = browser.open(link, timeout=10).read().decode()
+    # Keycloak marks its cookies Secure. A real browser still sends those to http://localhost; this one needs telling.
+    for cookie in cookies:
+        cookie.secure = False
+    proceed = re.search(r'href="([^"]+)"[^>]*>[^<]*proceed', page).group(1)
+    page = browser.open(html.unescape(proceed), timeout=10).read().decode()
+    form = re.search(r'<form[^>]*action="([^"]+)"', page)
+    if 'id="password-new"' not in page or not form:
+        return page
+    fields = urllib.parse.urlencode({"password-new": password, "password-confirm": password}).encode()
+    return browser.open(html.unescape(form.group(1)), data=fields, timeout=10).read().decode()
 
 
 def status_of_user_listing(keycloak: Keycloak, email: str, password: str) -> int:
@@ -83,12 +112,13 @@ def main() -> None:
     check(add_users("e2e-nobody@example.com,No,Body,owner\n").returncode == 2, "run exits 2")
     check(keycloak.find_user("e2e-nobody@example.com") is None, "the user in the bad file was not created")
 
-    print("\n-- the groups mean what they say: an admin can manage users in Keycloak, a reader cannot")
+    print("\n-- the link in the invite takes a person straight to choosing a password")
     password = secrets.token_urlsafe(18)
     for email in (ADMIN, READER):
-        # Stand in for the user clicking the invite link and choosing a password.
-        keycloak._call("PUT", f"/users/{ids[email]}", json_body={"emailVerified": True, "requiredActions": []})
-        keycloak._call("PUT", f"/users/{ids[email]}/reset-password", json_body={"type": "password", "value": password, "temporary": False})
+        check("Your account has been updated" in accept_invite(email, password), f"{email} set a password from the link")
+    check(len(emails_caught()) == 3, "nobody was sent a second email asking them to verify their address")
+
+    print("\n-- the groups mean what they say: an admin can manage users in Keycloak, a reader cannot")
     check(status_of_user_listing(keycloak, ADMIN, password) == 200, "a member of admin can list users")
     check(status_of_user_listing(keycloak, READER, password) == 403, "a member of read is refused")
 
@@ -96,6 +126,8 @@ def main() -> None:
     _, clients, _ = keycloak._call("GET", "/clients?" + urllib.parse.urlencode({"clientId": "aegis-web"}))
     client = clients[0]
     check(client["publicClient"] and not client["directAccessGrantsEnabled"], "aegis-web is a public client with password sign-in off")
+    check("kc-admin-api" in client["defaultClientScopes"], "its tokens are accepted by Keycloak's admin API")
+    check(not client["fullScopeAllowed"], "its tokens carry only the roles listed for it, whatever else the person holds")
 
     print("\nAll checks passed.")
 

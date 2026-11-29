@@ -68,7 +68,7 @@ The first piece is here now: sign-in. It gives you Keycloak on your own machine 
    ravi@example.com: created in read, invite emailed
    ```
 
-4. Read the invites at http://localhost:8025. Each one has a link where that user sets their own password. The link works for three days.
+4. Read the invites at http://localhost:8025. Each one has a link where that user sets their own password. The link works for three days. Opening it also confirms the email address, so there is no second email.
 
 ### After
 
@@ -86,7 +86,7 @@ The first piece is here now: sign-in. It gives you Keycloak on your own machine 
 
    The apps read the group from the sign-in token, in a field named `groups`.
 
-3. Add or move people later. Edit `identity/users.csv` and run `make users` again. People already there are left alone and get no second email. Someone whose group changed in the file is moved.
+3. Add or move people later. Edit `identity/users.csv` and run `make users` again. People already there are left alone and get no second email. Someone whose group changed in the file is moved. The People page in the console ([aegis-web](https://github.com/debanjan0212/aegis-web)) does the same from a screen, one person at a time.
 
 4. Remove someone in the admin screen. The script never deletes anyone.
 
@@ -132,7 +132,7 @@ It asks for the admin password when `KEYCLOAK_ADMIN_PASSWORD` is not set. It ref
 - Sign-in with an email address. People cannot register themselves.
 - Passwords of at least 12 characters, and a lockout after repeated wrong ones.
 - Sign-ins and admin actions are recorded. Sign-in records are kept for 30 days.
-- A sign-in client for the console, `aegis-web`, which uses the browser flow with PKCE and no stored secret.
+- A sign-in client for the console, `aegis-web`, which uses the browser flow with PKCE and no stored secret. Its tokens carry the four user-management roles and nothing else.
 - Organizations are switched on, ready for one organization per tenant.
 
 ## Where things are
@@ -161,7 +161,6 @@ CI runs all three on every pull request. `make e2e` uses `example.com` addresses
 ## Not here yet
 
 - Keycloak on a cluster, in production mode with Postgres and TLS, installed by Argo CD. What is here is for your own machine: plain HTTP and a file database.
-- A Users page in the console. Until then the admin screen above is the screen for managing users.
 - Tenants. Organizations are switched on in the realm, but nothing creates them yet.
 - Okta or Microsoft Entra in place of Keycloak. Sign-in will work by changing settings. The users script talks to Keycloak's own admin API and would need its own version for each.
 
