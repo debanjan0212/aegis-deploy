@@ -1,8 +1,9 @@
 # Three jobs. The first lints and runs the tests that need no Keycloak.
 # The second starts the real Keycloak from identity/compose.yaml, adds users with the script,
 # and checks what Keycloak and the mail catcher hold afterwards.
-# The third makes a kind cluster with Argo CD, lets Argo CD install Keycloak in production mode from this commit,
-# runs the same checks against it, restarts Keycloak and its database, and checks that nothing was lost.
+# The third makes a kind cluster with Argo CD, lets Argo CD install Keycloak in production mode and the console
+# from this commit, runs the same checks against them, signs in at the console, restarts Keycloak and its database,
+# and checks that nothing was lost.
 name: ci
 
 on:
@@ -64,6 +65,14 @@ jobs:
           ref: 73dcd360754286ee93795706b4f4d18f99910661 # main
           path: aegis-infra
           persist-credentials: false
+      - name: Fetch aegis-web, the source of the console image
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: debanjan0212/aegis-web
+          # Pull request 7 there: the container image. Move this to main's commit after it merges.
+          ref: a4309f8e41fbdb3647c85955ee8321762651808d
+          path: aegis-web
+          persist-credentials: false
       - name: Install the tools aegis-infra is tested with
         run: aegis-infra/scripts/install-tools.sh
       - name: Make a passphrase for this run's state
@@ -76,9 +85,21 @@ jobs:
           make -C aegis-infra apply
           make -C aegis-infra kubeconfig
           echo "KUBECONFIG=$PWD/aegis-infra/kubeconfig-local-kind.yaml" >>"$GITHUB_ENV"
-      - name: Install Keycloak through Argo CD
+      - name: Put the console image on the cluster's nodes
+        # The published image when it can be pulled. Otherwise the same version built from source,
+        # so this job also works before a version is published or while the package is private.
+        run: |
+          image="$(grep -rhoE 'ghcr.io/debanjan0212/aegis-web:[0-9.]+' aegis-deploy/console | sort -u)"
+          if docker pull "$image"; then
+            echo "Using the published $image"
+          else
+            echo "::warning::$image could not be pulled, so it was built from the aegis-web commit pinned in ci.yml"
+            docker build --tag "$image" aegis-web
+          fi
+          kind load docker-image "$image" --name aegis-local
+      - name: Install Keycloak and the console through Argo CD
         run: make -C aegis-deploy cluster-up
-      - name: Add users, check, restart, check again
+      - name: Add users, sign in at the console, check, restart, check again
         run: make -C aegis-deploy cluster-e2e
       - name: Show what the cluster was doing (only when a step failed)
         if: failure()
