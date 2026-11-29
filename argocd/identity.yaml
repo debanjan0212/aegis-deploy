@@ -1,0 +1,45 @@
+# Tells Argo CD to keep the identity namespace the same as one folder of this repository.
+# `make cluster-up` applies this file. From then on a change merged to main reaches the cluster by itself.
+#
+# The project is the fence: this application may read this repository only, and write to the identity namespace only.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: aegis-identity
+  namespace: argocd
+spec:
+  description: Sign-in for the Aegis family
+  sourceRepos:
+    - https://github.com/debanjan0212/aegis-deploy
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: identity
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: identity
+  namespace: argocd
+spec:
+  project: aegis-identity
+  source:
+    repoURL: https://github.com/debanjan0212/aegis-deploy
+    targetRevision: main
+    path: clusters/kind/identity
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: identity
+  syncPolicy:
+    # Undo changes made by hand on the cluster, and remove what was removed from Git.
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

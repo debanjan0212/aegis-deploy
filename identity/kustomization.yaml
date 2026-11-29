@@ -1,0 +1,15 @@
+# Keycloak for a cluster: what is the same wherever it runs. Argo CD never points here directly.
+# It points at clusters/<cluster>/identity, which adds the settings for one kind of cluster.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: identity
+resources:
+  - k8s/namespace.yaml
+  - k8s/postgres.yaml
+  - k8s/keycloak.yaml
+  - k8s/network-policy.yaml
+# The same realm file that `make up` uses on a laptop.
+configMapGenerator:
+  - name: realm
+    files:
+      - realm.json
