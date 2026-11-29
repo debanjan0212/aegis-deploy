@@ -102,10 +102,11 @@ cluster-status:
 cluster-e2e:  ## the same checks as `make e2e`, the network policy, a restart of the database and Keycloak, and a check that nothing was lost
 	@scripts/with-cluster.sh python3 tests/e2e.py
 	@kubectl apply -f tests/intruder.yaml
-	@kubectl -n identity wait pod/intruder --for=jsonpath='{.status.phase}'=Failed --timeout=120s >/dev/null \
-		|| { echo "FAIL  a pod that is not Keycloak reached the database. The cluster is not enforcing the network policy."; kubectl -n identity delete pod intruder; exit 1; }
-	@kubectl -n identity delete pod intruder >/dev/null
-	@echo "ok    a pod that is not Keycloak cannot reach the database"
+	@kubectl -n identity wait pod/intruder --for=jsonpath='{.status.phase}'=Failed --timeout=120s >/dev/null; \
+	code="$$(kubectl -n identity get pod intruder -o jsonpath='{.status.containerStatuses[0].state.terminated.exitCode}')"; \
+	kubectl -n identity delete pod intruder >/dev/null; \
+	[ "$$code" = 2 ] || { echo "FAIL  the pod that is not Keycloak ended with code '$$code'. Only 2, no answer from the database, shows the network policy at work."; exit 1; }
+	@echo "ok    a pod that is not Keycloak gets no answer from the database"
 	kubectl -n identity rollout restart statefulset/postgres
 	kubectl -n identity rollout status statefulset/postgres --timeout=180s
 	kubectl -n identity rollout restart deployment/keycloak
