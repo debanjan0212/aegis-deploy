@@ -1,0 +1,9 @@
+# The console for a cluster: what is the same wherever it runs. Argo CD never points here directly.
+# It points at clusters/<cluster>/console, which adds the settings for one kind of cluster.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: console
+resources:
+  - k8s/namespace.yaml
+  - k8s/console.yaml
+  - k8s/network-policy.yaml

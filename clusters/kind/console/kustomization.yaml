@@ -1,0 +1,73 @@
+# The console on a kind cluster, on your own machine or in CI.
+# You reach it through a port-forward, so its address is http://localhost:3000,
+# and it signs people in at the Keycloak you reach the same way, on https://localhost:8443.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: console
+resources:
+  - ../../../console
+configMapGenerator:
+  - name: console-settings
+    literals:
+      - OIDC_ISSUER=https://localhost:8443/realms/aegis
+      - OIDC_CLIENT_ID=aegis-web
+      - APP_URL=http://localhost:3000
+# What the console needs on kind to reach Keycloak, and nowhere else.
+#
+# A real cluster has a name for Keycloak that works in a browser and inside the cluster alike. kind has none:
+# your browser reaches Keycloak on https://localhost:8443 through a port-forward, and the console must use
+# the very same address, or the sign-in is refused as coming from somewhere else.
+# So a small helper runs next to the console and passes its localhost:8443 on to Keycloak's service.
+# The console also has to trust the local certificate authority, which `make cluster-up` copies into this namespace.
+patches:
+  - target:
+      kind: Deployment
+      name: console
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: console
+      spec:
+        template:
+          spec:
+            containers:
+              - name: console
+                env:
+                  - name: NODE_EXTRA_CA_CERTS
+                    value: /etc/console/keycloak-ca/ca.crt
+                volumeMounts:
+                  - name: keycloak-ca
+                    mountPath: /etc/console/keycloak-ca
+                    readOnly: true
+              - name: localhost-to-keycloak
+                # The console's own image, used here only for the Node.js in it.
+                image: ghcr.io/debanjan0212/aegis-web:0.1.0
+                args:
+                  - --eval
+                  - |
+                    const net = require("node:net");
+                    const [host, port] = process.argv.slice(1);
+                    const server = net.createServer((from) => {
+                      const to = net.connect(Number(port), host);
+                      from.pipe(to).pipe(from);
+                      for (const end of [from, to]) end.on("error", () => (from.destroy(), to.destroy()));
+                    });
+                    server.listen(8443, "127.0.0.1");
+                  - keycloak.identity.svc
+                  - "8443"
+                resources:
+                  requests:
+                    cpu: 10m
+                    memory: 32Mi
+                  limits:
+                    memory: 64Mi
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  readOnlyRootFilesystem: true
+                  capabilities:
+                    drop: ["ALL"]
+            volumes:
+              - name: keycloak-ca
+                configMap:
+                  name: keycloak-ca

@@ -1,0 +1,9 @@
+# Nothing inside the cluster may open a connection to the console.
+# On kind you reach it through a port-forward, which needs no rule. A real cluster adds a rule for its way in.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: refuse-by-default
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
