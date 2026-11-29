@@ -26,6 +26,8 @@ from add_users import Keycloak  # noqa: E402
 
 URL = os.environ.get("KEYCLOAK_URL", "http://localhost:8080")
 MAILPIT = os.environ.get("MAILPIT_URL", "http://localhost:8025")
+# Set when the console runs next to this Keycloak, which is the case on a cluster.
+CONSOLE = os.environ.get("CONSOLE_URL")
 HEADER = "email,first_name,last_name,group\n"
 ADMIN, READER, MOVER = "e2e-admin@example.com", "e2e-reader@example.com", "e2e-mover@example.com"
 
@@ -69,6 +71,19 @@ def accept_invite(email: str, password: str) -> str:
         return page
     fields = urllib.parse.urlencode({"password-new": password, "password-confirm": password}).encode()
     return browser.open(html.unescape(form.group(1)), data=fields, timeout=10).read().decode()
+
+
+def sign_in_at_console(email: str, password: str) -> tuple[str, str]:
+    """Signs in at the console the way a browser does. Returns the page it lands on, and the People page."""
+    browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
+    # The console sends the browser to Keycloak, so this is Keycloak's sign-in page.
+    page = browser.open(f"{CONSOLE}/auth/login", timeout=20).read().decode()
+    form = re.search(r'<form[^>]*action="([^"]+)"', page).group(1)
+    fields = urllib.parse.urlencode({"username": email, "password": password}).encode()
+    # Keycloak sends the browser back to the console, which trades the code for tokens and shows Overview.
+    landed = browser.open(html.unescape(form), data=fields, timeout=20).read().decode()
+    people = browser.open(f"{CONSOLE}/people", timeout=20).read().decode()
+    return landed, people
 
 
 def status_of_user_listing(keycloak: Keycloak, email: str, password: str) -> int:
@@ -129,6 +144,14 @@ def main() -> None:
     check(client["publicClient"] and not client["directAccessGrantsEnabled"], "aegis-web is a public client with password sign-in off")
     check("kc-admin-api" in client["defaultClientScopes"], "its tokens are accepted by Keycloak's admin API")
     check(not client["fullScopeAllowed"], "its tokens carry only the roles listed for it, whatever else the person holds")
+
+    if CONSOLE:
+        print("\n-- the console next to this Keycloak signs people in and manages them")
+        landed, people = sign_in_at_console(ADMIN, password)
+        check("Your access" in landed and ADMIN in landed, "the admin signs in at the console and lands on Overview")
+        check(READER in people and MOVER in people, "People lists the users, which the console reads from Keycloak")
+        landed, people = sign_in_at_console(READER, password)
+        check(READER in landed and "Only an admin can manage people" in people, "the reader signs in and is refused on People")
 
     print("\nAll checks passed.")
 

@@ -8,9 +8,9 @@
 #   make reset           stop, and delete every user and setting
 #
 # On the cluster kubectl points at, through Argo CD:
-#   make cluster-up      install Keycloak, its database and its certificate
+#   make cluster-up      install Keycloak, its database, its certificate, and the console
 #   make cluster-users   create the users listed in identity/users.csv
-#   make cluster-open    reach Keycloak and the mail catcher from your browser
+#   make cluster-open    reach the console, Keycloak and the mail catcher from your browser
 #   make cluster-status  what Argo CD and the pods are doing
 #   make cluster-down    remove it, and delete every user and setting
 COMPOSE := docker compose --project-directory identity
@@ -60,8 +60,9 @@ lint:
 	python3 -m json.tool identity/realm.json >/dev/null
 	bash -n scripts/*.sh
 	kubectl kustomize clusters/kind/identity >/dev/null
-	@for image in quay.io/keycloak/keycloak docker.io/axllent/mailpit docker.io/library/postgres; do \
-		versions="$$(grep -rhoE "$$image:[v0-9.]+" identity clusters tests | sort -u)"; \
+	kubectl kustomize clusters/kind/console >/dev/null
+	@for image in quay.io/keycloak/keycloak docker.io/axllent/mailpit docker.io/library/postgres ghcr.io/debanjan0212/aegis-web; do \
+		versions="$$(grep -rhoE "$$image:[v0-9.]+" identity console clusters tests | sort -u)"; \
 		[ "$$(echo "$$versions" | wc -l)" = 1 ] || { echo "One image is named with different versions:"; echo "$$versions"; exit 1; }; \
 	done
 
@@ -76,28 +77,33 @@ check: lint test
 
 # ---- on a cluster. kubectl must point at one that has Argo CD: aegis-infra makes that.
 
-cluster-up:  ## the three Secrets first, then hand the rest to Argo CD and wait for it
+cluster-up:  ## the Secrets first, then hand the rest to Argo CD and wait for it
 	@scripts/cluster-secrets.sh
-	@sed 's|targetRevision: main|targetRevision: $(REVISION)|' argocd/identity.yaml | kubectl apply -f -
-	@printf "Waiting for Argo CD to install Keycloak. The first start takes a few minutes"
+	@for app in identity console; do \
+		sed 's|targetRevision: main|targetRevision: $(REVISION)|' argocd/$$app.yaml | kubectl apply -f - || exit 1; \
+	done
+	@printf "Waiting for Argo CD to install Keycloak and the console. The first start takes a few minutes"
 	@for try in $$(seq 1 120); do \
-		state="$$(kubectl -n argocd get application identity -o jsonpath='{.status.sync.status} {.status.health.status}' 2>/dev/null)"; \
+		state="$$(kubectl -n argocd get application identity console -o jsonpath='{range .items[*]}{.status.sync.status} {.status.health.status}{"\n"}{end}' 2>/dev/null | sort -u)"; \
 		[ "$$state" = "Synced Healthy" ] && break; printf "."; sleep 5; \
 	done; echo; \
-	[ "$$state" = "Synced Healthy" ] || { echo "Argo CD says: $${state:-nothing yet}. Look at: make cluster-status"; exit 1; }
-	@echo "Keycloak is running. Reach it with: make cluster-open"
+	[ "$$state" = "Synced Healthy" ] || { kubectl -n argocd get application identity console; echo "Not everything is synced and healthy. Look at: make cluster-status"; exit 1; }
+	@echo "Keycloak and the console are running. Reach them with: make cluster-open"
 
 cluster-users:
 	@scripts/with-cluster.sh python3 identity/add_users.py $(USERS)
 
 cluster-open:  ## stays open until you press Ctrl-C
-	@scripts/with-cluster.sh sh -c 'echo "Keycloak:       https://localhost:8443/admin"; echo "Caught emails:  http://localhost:8025"; echo "Press Ctrl-C to close."; while :; do sleep 60; done'
+	@scripts/with-cluster.sh sh -c 'echo "Console:        http://localhost:3000"; echo "Keycloak:       https://localhost:8443/admin"; echo "Caught emails:  http://localhost:8025"; echo "Press Ctrl-C to close."; while :; do sleep 60; done'
 
 cluster-status:
-	-kubectl -n argocd get application identity
+	-kubectl -n argocd get application identity console
 	-kubectl -n identity get pods,pvc -o wide
+	-kubectl -n console get pods -o wide
 	-kubectl -n identity get events --sort-by=.lastTimestamp | tail -25
+	-kubectl -n console get events --sort-by=.lastTimestamp | tail -15
 	-kubectl -n identity logs deployment/keycloak --all-containers --tail 60
+	-kubectl -n console logs deployment/console --all-containers --tail 30
 
 cluster-e2e:  ## the same checks as `make e2e`, the network policy, a restart of the database and Keycloak, and a check that nothing was lost
 	@scripts/with-cluster.sh python3 tests/e2e.py
@@ -114,5 +120,5 @@ cluster-e2e:  ## the same checks as `make e2e`, the network policy, a restart of
 	@scripts/with-cluster.sh python3 tests/e2e.py --after-restart
 
 cluster-down:
-	kubectl -n argocd delete application/identity appproject/aegis-identity --ignore-not-found
-	kubectl delete namespace identity --ignore-not-found
+	kubectl -n argocd delete application/identity application/console appproject/aegis-identity appproject/aegis-console --ignore-not-found
+	kubectl delete namespace identity console --ignore-not-found
