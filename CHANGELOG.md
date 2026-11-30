@@ -14,6 +14,10 @@
 - Every pod in `agents` has `enableServiceLinks: false`. Without it Kubernetes hands `AGENTS_PORT=tcp://...` to
   services that read that name as a port number.
 
+- The agent service is 0.2.0 and the console 0.3.0: a change that waits for approval now comes with a risk level, a
+  score and the reasons, worked out by janus-change-risk from facts the agent service looks up on the cluster.
+  `make cluster-e2e` checks them at the agent service and on the console's approval card.
+
 ## 0.1.0 (not tagged yet)
 
 - The `aegis` realm with `admin` and `read` groups and the console's sign-in client
