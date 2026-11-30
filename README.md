@@ -294,6 +294,8 @@ through sign-in, the policy, the tools and the record. It costs nothing. A real 
 4. Do the same in the console. With `make cluster-open` running, open <http://localhost:3000/ask> and sign in.
    Type a question and you land on the run's page, which shows each step as it happens. Ask for the restart, then
    sign in as an admin, open that run and press **Approve**. A reader sees the request but gets no button.
+   The card says how risky the change is, for example "Medium risk, 45 of 100", with the reasons under it. `hello` runs
+   as one copy, so "only one copy runs" is always one of them.
 
 5. Later, use a real model. In `clusters/kind/agents/kustomization.yaml` change `IRIS_LOCAL_URL` and `IRIS_LOCAL_MODEL`
    to a model the cluster can reach, on a branch, and install that branch with `make cluster-up REVISION=<branch>`.

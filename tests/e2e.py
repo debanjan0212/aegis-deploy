@@ -239,6 +239,17 @@ def agents(keycloak: Keycloak, password: str) -> None:
         wanted["tool"] == "kubernetes.restart_deployment" and wanted["arguments"] == {"namespace": "demo", "name": "hello"},
         "the record shows exactly what would run",
     )
+    why = [reason["why"] for reason in wanted.get("reasons", [])]
+    check(
+        wanted.get("risk") in ("low", "medium", "high") and 0 <= wanted.get("score", -1) <= 100 and any("starts at" in one for one in why),
+        "the approver is told how risky the change is: a level, a score and the reasons",
+    )
+    check(any("only one copy runs" in one for one in why), "the risk knows that hello runs as a single copy")
+    look = [event for event in run["events"] if event["actor"] == "janus"]
+    check(
+        [event["kind"] for event in look] == ["tool_call", "verdict", "tool_result"] and look[-1]["data"]["ok"] is True,
+        "that fact was looked up on the cluster by the service, and the look is in the record",
+    )
     decision = f"{AGENTS}/v1/runs/{started['run_id']}/decision"
     go = {"fingerprint": wanted["fingerprint"], "go": True}
     check(call(decision, reader, go)[0] == 403, "the reader who asked cannot approve it")
@@ -249,9 +260,10 @@ def agents(keycloak: Keycloak, password: str) -> None:
     check(restarted_at() == before, "nothing has been restarted so far")
     check(call(decision, admin, go)[0] == 200, "the admin says go")
     run = follow(started["run_id"], reader, ("done", "failed", "refused"))
-    result = next(event for event in run["events"] if event["kind"] == "tool_result")
+    result = [event for event in run["events"] if event["kind"] == "tool_result"][-1]  # the first one is the look before approval
     check(
-        run["run"]["status"] == "done" and result["data"]["ok"] is True, "the change tool accepted the signed approval and the run finished"
+        run["run"]["status"] == "done" and result["actor"] != "janus" and result["data"]["ok"] is True,
+        "the change tool accepted the signed approval and the run finished",
     )
     check(restarted_at() not in ("", before), "Kubernetes shows the deployment was restarted")
     decided = next(event for event in run["events"] if event["kind"] == "decision")
@@ -284,6 +296,11 @@ def console_asks(password: str) -> None:
     check(
         state == "waiting_for_a_person" and "Only an admin can approve or refuse it" in page and 'name="fingerprint"' not in page,
         "the reader sees the change waiting, and is given no way to approve it",
+    )
+    check("of 100" in page and "only one copy runs" in page, "the console shows how risky the change is, with the reasons")
+    check(
+        bool(re.search(r"this target was already changed \d+ time\(s\) in the last hour", page)),
+        "the risk remembers that the same restart was approved a moment ago",
     )
     check(restarted_at() == before, "nothing has been restarted so far")
     landed, _ = press(admin, address, 'name="fingerprint"', {"go": "yes"})
