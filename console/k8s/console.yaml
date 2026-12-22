@@ -36,7 +36,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: console
-          image: ghcr.io/debanjan0212/aegis-web:0.2.0
+          image: ghcr.io/debanjan0212/aegis-web:0.3.0
           envFrom:
             - configMapRef:
                 name: console-settings
